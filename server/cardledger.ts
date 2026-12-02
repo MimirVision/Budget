@@ -7,11 +7,10 @@
  * interest; otherwise interest is charged on it, usually from the purchase date. Payments go to the oldest bill
  * first.
  *
- * The app rarely sees a card's whole history (TF Bank has no sync, and "Start på nytt" turns everything before
- * into one opening balance). So the bill as the bank states it ("å betale" and forfall) can be entered, and then
- * it is the starting point: that bill is exactly what the bank says, and only what happened after it is worked
- * out from transactions. With the balance from the bank as well, anything the app hasn't seen since the bill is
- * filled in too.
+ * What's owed now comes from one place (balanceNow: the bank's newest balance, or one you typed in, plus what has
+ * happened since). This only splits it up: payments go to the oldest debt first, so what's still owed is the newest
+ * purchases. With the bill entered from the bank, the bill's part is exactly what's left of it after the payments
+ * since; the rest is newer purchases. Whatever the purchases the app has don't explain is one line of its own.
  */
 import { all, get, type DB } from './db.ts';
 import { addDays, addMonths, dayDiff, daysInMonth } from '../shared/months.ts';
@@ -139,38 +138,10 @@ interface Row {
   bucket?: string;
 }
 
-/** What the bank says is owed in total on a day. */
-export interface BalanceCheck {
-  owed: number;
-  date: string;
-  source: 'manual' | 'csv' | 'sync';
-}
-
 /**
- * The newest balance the bank has given: typed in with the bill, or the account's bank balance from a CSV's
- * Saldo column or a sync. A balance from before the entered bill says nothing new, so it's left out.
- */
-export function balanceCheck(db: DB, accountId: number, s: CardStatement | null): BalanceCheck | null {
-  const manual: BalanceCheck | null = s && s.balance !== null && s.balance_date ? { owed: s.balance, date: s.balance_date, source: 'manual' } : null;
-  const acc = get<{ bank_balance: number | null; bank_balance_at: string | null; synced: number }>(
-    db,
-    'SELECT bank_balance, bank_balance_at, EXISTS(SELECT 1 FROM connection_accounts WHERE account_id = accounts.id) AS synced FROM accounts WHERE id = ?',
-    accountId,
-  );
-  const bank: BalanceCheck | null =
-    acc && acc.bank_balance !== null && acc.bank_balance_at
-      ? { owed: -acc.bank_balance, date: acc.bank_balance_at.slice(0, 10), source: acc.synced ? 'sync' : 'csv' }
-      : null;
-  const usable = (b: BalanceCheck | null) => b && (!s || b.date >= s.closed);
-  const options = [manual, bank].filter(usable) as BalanceCheck[];
-  // The newest wins; on the same day, what was typed in.
-  return options.sort((a, b) => b.date.localeCompare(a.date))[0] ?? null;
-}
-
-/**
- * The card's ledger up to `today`. `t` should be the effective terms (see effectiveTerms). Without an entered
- * bill it starts at the budget start; the opening balance then counts as the bill before it, since that's
- * where debt from before the start most likely sits.
+ * The card's ledger up to `today`, split from `owedNow` (see balanceNow). `t` should be the effective terms (see
+ * effectiveTerms); `s` is the newest bill entered from the bank, if any; `start` is the budget start (a balance from
+ * before it shows as the opening balance); `anchorDate` is the day of the balance `owedNow` starts from, if any.
  */
 export function ledger(
   db: DB,
@@ -178,16 +149,19 @@ export function ledger(
   start: string,
   today: string,
   s: CardStatement | null,
-  check: BalanceCheck | null = null,
+  owedNow: number,
+  anchorDate: string | null = null,
 ) {
-  const select = (from: string) =>
-    all<Row>(
-      db,
-      'SELECT id, date, amount, payee, raw_description, transfer_id FROM transactions WHERE account_id = ? AND date >= ? AND date <= ? ORDER BY date, id',
-      t.id,
-      from,
-      today,
-    );
+  const all12 = all<Row>(
+    db,
+    `SELECT id, date, amount, payee, raw_description, transfer_id FROM transactions
+      WHERE account_id = ? AND date >= ? AND date <= ? AND source != 'cardsync' ORDER BY date, id`,
+    t.id,
+    addMonths(today.slice(0, 7), -12) + '-01',
+    today,
+  );
+  const rows = all12.filter((r) => !isBalanceFix(r));
+  const hasOpening = all12.some(isOpening);
 
   const buckets = new Map<string, Period>();
   type Charge = { id: number; date: string; payee: string; amount: number; left: number; kind: Purchase['kind'] };
@@ -211,163 +185,138 @@ export function ledger(
     }
     return buckets.get(close)!;
   };
-  const charge = (bucketDate: string, ch: { id: number; date: string; payee: string; amount: number; kind: Purchase['kind'] }) => {
-    const b = bucketFor(bucketDate);
+  const add = (ch: Charge) => {
+    const b = bucketFor(ch.date);
     b.charged += ch.amount;
-    b.left += ch.amount;
-    charges.get(b.closes)!.push({ ...ch, left: ch.amount });
+    b.left += ch.left;
+    charges.get(b.closes)!.push(ch);
+  };
+  const asCharge = (r: Row): Charge => ({ id: r.id, date: r.date, payee: r.payee || r.raw_description, amount: -r.amount, left: 0, kind: 'purchase' });
+  /** Gives `amount` of what's owed to these purchases, newest first. Returns what's left over. */
+  const owe = (list: Charge[], amount: number) => {
+    for (let i = list.length - 1; i >= 0 && amount > 0; i--) {
+      list[i].left = Math.min(amount, list[i].amount);
+      amount -= list[i].left;
+    }
+    return amount;
   };
 
-  let rows: Row[];
-  let startCredit = 0;
-  if (s) {
-    // The entered bill is exactly what the bank says. The purchases the app has from that period are shown on it;
-    // whatever they don't explain (older debt, purchases the app never saw) is one line of its own.
-    const bill = bucketFor(s.closed);
-    bill.due = s.due;
-    bill.fromBank = true;
-    bill.charged = bill.left = s.amount;
-    const raw = select(bill.from).filter((r) => !isBalanceFix(r));
-    const known = raw
-      .filter((r) => r.date <= s.closed && r.amount < 0)
-      .map((r): Charge => ({ id: r.id, date: r.date, payee: r.payee || r.raw_description, amount: -r.amount, left: 0, kind: 'purchase' }));
-    // The bill pays for its newest purchases; older ones in the period were covered before it (by a payment or
-    // money on the card), as the bank's FIFO would have it.
-    let need = s.amount;
-    for (let i = known.length - 1; i >= 0 && need > 0; i--) {
-      known[i].left = Math.min(need, known[i].amount);
-      need -= known[i].left;
-    }
-    const items = [...known];
-    if (need > 0)
-      items.unshift({
-        id: -1,
-        date: bill.from,
-        payee: known.length ? 'Eldre saldo og ukjente kjøp' : 'Regningen fra banken',
-        amount: need,
-        left: need,
-        kind: 'unknown',
-      });
-    charges.set(bill.closes, items);
-
-    rows = raw.filter((r) => r.date > s.closed);
-  } else if (check && check.date <= today) {
-    // Only the bank's balance: payments go to the oldest purchases first, so what's still owed on that day is the
-    // newest purchases, back until they add up to the balance. That holds whatever the app's start date is, so
-    // purchases from before "Start på nytt" count too. If the purchases the app has don't reach the balance,
-    // the rest is older debt it hasn't seen.
-    const known = select(addMonths(check.date.slice(0, 7), -6) + '-01').filter((r) => !isBalanceFix(r));
-    const before = known.filter((r) => r.date <= check.date && r.amount < 0);
-    let need = check.owed;
-    let oldest: string | null = null;
-    const recent = closesAround(today, t.statement_day).last;
-    for (let i = before.length - 1; i >= 0; i--) {
-      if (need <= 0) {
-        // Already paid: only listed when it's on the latest bills, so "Vis betalte" has them.
-        const r = before[i];
-        const b = closesAround(r.date, t.statement_day).next >= recent ? bucketFor(r.date) : null;
-        if (!b) break;
-        b.charged += -r.amount;
-        b.paid += -r.amount;
-        charges.get(b.closes)!.unshift({ id: r.id, date: r.date, payee: r.payee || r.raw_description, amount: -r.amount, left: 0, kind: 'purchase' });
-        continue;
-      }
-      const r = before[i];
-      const owedOfIt = Math.min(need, -r.amount);
-      need -= owedOfIt;
-      oldest = r.date;
-      const b = bucketFor(r.date);
-      b.charged += -r.amount;
-      b.left += owedOfIt;
-      b.paid += -r.amount - owedOfIt;
-      charges.get(b.closes)!.unshift({ id: r.id, date: r.date, payee: r.payee || r.raw_description, amount: -r.amount, left: owedOfIt, kind: 'purchase' });
-    }
-    if (need > 0) {
-      const b = bucketFor(oldest ?? closesAround(check.date, t.statement_day).last);
-      b.charged += need;
-      b.left += need;
-      charges.get(b.closes)!.unshift({ id: -2, date: b.from, payee: 'Eldre saldo som appen ikke har', amount: need, left: need, kind: 'unknown' });
-    }
-    startCredit = Math.max(0, -check.owed);
-    rows = known.filter((r) => r.date > check.date);
-  } else {
-    rows = select(start);
-  }
-
-  // A bank balance after an entered bill: whatever the app's own transactions don't explain between the bill
-  // and that day is purchases or payments the app hasn't seen.
-  if (s && check && check.date >= s.closed && check.date <= today) {
-    const at = check.date;
-    const appOwed = (s ? s.amount : 0) - rows.filter((r) => r.date <= at).reduce((sum, r) => sum + r.amount, 0);
-    const diff = check.owed - appOwed;
-    if (diff !== 0) {
-      const extra: Row = {
-        id: -2,
-        date: at,
-        amount: -diff,
-        payee: diff > 0 ? 'Kjøp banken har, men ikke appen' : 'Innbetalinger banken har, men ikke appen',
-        raw_description: '',
-        transfer_id: diff < 0 ? -1 : null,
-        kind: 'unknown',
-      };
-      const i = rows.findIndex((r) => r.date > at);
-      rows.splice(i < 0 ? rows.length : i, 0, extra);
-    }
-  }
-
-  const billed = (b: Period) => b.closes < today || (!!s && b.closes <= s.closed);
-  for (const r of rows)
-    if (r.amount < 0) {
-      const opening = isOpening(r);
-      // The balance at the start is older debt: it belongs to the bill before the start, not to new purchases.
-      // An unknown amount from the bank's balance belongs after the entered bill, never on it.
-      const bucketDate = r.bucket ?? (opening ? addDays(r.date, -1) : s && r.date <= s.closed ? addDays(s.closed, 1) : r.date);
-      charge(bucketDate, {
-        id: r.id,
-        date: r.date,
-        payee: opening ? 'Saldo da dere startet med appen' : r.payee || r.raw_description,
-        amount: -r.amount,
-        kind: opening ? 'opening' : r.kind ?? 'purchase',
-      });
-    }
-  const ordered = [...buckets.values()].sort((a, b) => a.closes.localeCompare(b.closes));
-  const payBucket = (b: Period, amount: number) => {
-    b.left -= amount;
-    b.paid += amount;
-    let rest = amount;
-    for (const ch of charges.get(b.closes) ?? []) {
-      if (rest <= 0) break;
-      const take = Math.min(rest, ch.left);
-      ch.left -= take;
-      rest -= take;
-    }
-  };
-
+  // 1. What the app itself knows: purchases and payments replayed in date order. A payment pays the oldest bill
+  //    first, and within a bill its oldest purchases first. An entered bill stands for everything up to it: the
+  //    bank's amount, shared over that period's purchases newest first, the rest one line of its own.
+  const purchases = rows.filter((r) => r.amount < 0).map(asCharge);
   const payments: Payment[] = [];
-  let credit = startCredit;
-  for (const r of rows.filter((x) => x.amount > 0)) {
-    const isPayment = !!r.transfer_id || isOpening(r) || PAYMENT.test(`${r.payee} ${r.raw_description}`);
-    let rest = r.amount;
-    const covered: Payment['covered'] = [];
-    for (const b of ordered) {
-      if (rest <= 0) break;
-      if (b.left <= 0) continue;
-      const take = Math.min(rest, b.left);
-      payBucket(b, take);
-      rest -= take;
-      covered.push({ label: billed(b) ? b.label : UNBILLED_LABEL, amount: take });
+  let spare = 0; // money on the card
+  const unpaid = () => [...charges.entries()].sort((a, b) => a[0].localeCompare(b[0])).flatMap(([, list]) => list);
+  type Ev = { date: string; order: number; run: () => void };
+  const evs: Ev[] = purchases.map((p) => ({
+    date: p.date,
+    order: 0,
+    run: () => {
+      const fromSpare = Math.min(spare, p.amount);
+      spare -= fromSpare;
+      add({ ...p, left: p.amount - fromSpare });
+    },
+  }));
+  if (s)
+    evs.push({
+      date: s.closed,
+      order: 1,
+      run: () => {
+        const bill = bucketFor(s.closed);
+        bill.due = s.due;
+        bill.fromBank = true;
+        for (const ch of unpaid()) ch.left = 0;
+        spare = 0;
+        const onBill = charges.get(bill.closes)!;
+        const rest = owe(onBill, s.amount);
+        // The part of the bill the app's purchases don't explain (older debt, purchases it never saw).
+        if (rest > 0)
+          charges
+            .get(bill.closes)!
+            .unshift({ id: -1, date: bill.from, payee: onBill.length ? 'Eldre saldo og ukjente kjøp' : 'Regningen fra banken', amount: rest, left: rest, kind: 'unknown' });
+      },
+    });
+  for (const r of rows.filter((x) => x.amount > 0))
+    evs.push({
+      date: r.date,
+      order: 2,
+      run: () => {
+        const isPayment = !!r.transfer_id || PAYMENT.test(`${r.payee} ${r.raw_description}`);
+        let rest = r.amount;
+        const covered: Payment['covered'] = [];
+        for (const [close, list] of [...charges.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+          let took = 0;
+          for (const ch of list) {
+            if (rest <= 0) break;
+            const take = Math.min(rest, ch.left);
+            ch.left -= take;
+            rest -= take;
+            took += take;
+          }
+          if (took > 0) covered.push({ label: close < today || (!!s && close <= s.closed) ? buckets.get(close)!.label : UNBILLED_LABEL, amount: took });
+          if (rest <= 0) break;
+        }
+        spare += rest;
+        payments.push({ id: r.id, date: r.date, amount: r.amount, kind: isPayment ? 'payment' : 'refund', text: r.payee || r.raw_description, covered, extra: rest });
+      },
+    });
+  evs.sort((x, y) => x.date.localeCompare(y.date) || x.order - y.order);
+  for (const e of evs) e.run();
+  payments.reverse();
+  payments.splice(12);
+
+  // 2. The bank's number (owedNow) against what the app knows.
+  const known = unpaid().reduce((x, ch) => x + ch.left, 0) - spare;
+  let diff = owedNow - known;
+  const { last: lastClose } = closesAround(today, t.statement_day);
+  if (diff > 0) {
+    // More owed than the app knows. Payments always clear the oldest debt first, so it's the newest purchases that
+    // are still unpaid: on the last closed bill and since (never reaching back into bills already paid).
+    for (const ch of unpaid().filter((c) => c.kind === 'purchase' && bucketFor(c.date).closes >= lastClose).reverse()) {
+      if (diff <= 0) break;
+      const more = Math.min(diff, ch.amount - ch.left);
+      ch.left += more;
+      diff -= more;
     }
-    credit += rest;
-    payments.push({ id: r.id, date: r.date, amount: r.amount, kind: isPayment ? 'payment' : 'refund', text: r.payee || r.raw_description, covered, extra: rest });
   }
-  // Charges after an overpayment use up the money left on the card.
+  if (diff > 0) {
+    // Still more: debt from before the app's history (or its start), or purchases and fees it hasn't seen. On the
+    // last closed bill, so it's paid in time; if that bill came from the bank (exact), it's newer than the bill.
+    const exactBill = !!s && s.closed >= lastClose;
+    const opening = hasOpening && (!anchorDate || anchorDate < start);
+    if (exactBill) add({ id: -2, date: today, payee: 'Kjøp eller gebyrer appen ikke har sett', amount: diff, left: diff, kind: 'unknown' });
+    else {
+      const b = bucketFor(lastClose);
+      add({
+        id: -2,
+        date: b.from,
+        payee: opening ? 'Saldo da dere startet med appen' : 'Eldre saldo eller kjøp appen ikke har sett',
+        amount: diff,
+        left: diff,
+        kind: opening ? 'opening' : 'unknown',
+      });
+    }
+  } else if (diff < 0) {
+    // Less owed: payments the app hasn't seen, which went to the oldest debt first.
+    for (const ch of unpaid()) {
+      if (diff >= 0) break;
+      const take = Math.min(-diff, ch.left);
+      ch.left -= take;
+      diff += take;
+    }
+  }
+  const credit = Math.max(0, -owedNow);
+
+  const ordered = [...buckets.values()].sort((a, b) => a.closes.localeCompare(b.closes));
+  const billed = (b: Period) => b.closes < today || (!!s && b.closes <= s.closed);
   for (const b of ordered) {
-    if (credit <= 0) break;
-    const take = Math.min(credit, b.left);
-    payBucket(b, take);
-    credit -= take;
+    const list = charges.get(b.closes) ?? [];
+    b.charged = b.fromBank && s && b.closes === bucketFor(s.closed).closes ? s.amount : list.reduce((x, ch) => x + ch.amount, 0);
+    b.left = list.reduce((x, ch) => x + ch.left, 0);
+    b.paid = Math.max(0, b.charged - b.left);
+    b.status = !billed(b) ? 'open' : b.left <= 0 ? 'paid' : today > b.due ? 'overdue' : 'due';
   }
-  for (const b of ordered) b.status = !billed(b) ? 'open' : b.left <= 0 ? 'paid' : today > b.due ? 'overdue' : 'due';
 
   const sum = (st: Period['status']) => ordered.filter((b) => b.status === st).reduce((x, b) => x + b.left, 0);
   const rate = t.interest_rate ? t.interest_rate / 10000 : null;
@@ -385,7 +334,7 @@ export function ledger(
   // Every purchase from the last bill on, and anything older that isn't paid, with its deadline.
   const { last } = closesAround(today, t.statement_day);
   const keepFrom = s && s.closed > last ? s.closed : last;
-  const purchases: Purchase[] = [];
+  const list: Purchase[] = [];
   for (const b of ordered)
     for (const ch of charges.get(b.closes) ?? []) {
       if (ch.left <= 0 && b.closes < keepFrom) continue;
@@ -393,7 +342,7 @@ export function ledger(
       const status: Purchase['status'] = ch.left <= 0 ? 'paid' : daysLeft < 0 ? 'overdue' : 'free';
       const interest =
         rate && ch.left > 0 ? Math.round((ch.left * rate * (status === 'overdue' ? dayDiff(ch.date, today) : dayDiff(ch.date, b.due) + 30)) / 365) : null;
-      purchases.push({
+      list.push({
         id: ch.id,
         date: ch.date,
         payee: ch.payee,
@@ -412,7 +361,7 @@ export function ledger(
       });
     }
   // Most urgent first: by deadline, oldest purchase first (the order payments pay them down); paid ones last.
-  purchases.sort((a, b) =>
+  list.sort((a, b) =>
     a.status === 'paid' && b.status === 'paid'
       ? b.date.localeCompare(a.date)
       : a.status === 'paid'
@@ -422,16 +371,15 @@ export function ledger(
           : a.due.localeCompare(b.due) || a.date.localeCompare(b.date) || a.id - b.id,
   );
 
-  const total = ordered.reduce((x, b) => x + b.left, 0);
   return {
-    owed: total - credit,
-    purchases,
+    owed: owedNow,
+    purchases: list,
     // The latest bills, and every one that isn't paid.
     periods: ordered
       .slice()
       .reverse()
       .filter((p, i) => i < 8 || p.left > 0),
-    payments: payments.reverse().slice(0, 12),
+    payments,
     breakdown: { overdue: sum('overdue'), nextBill: sum('due'), unbilled: sum('open'), credit, accruedInterest },
   };
 }

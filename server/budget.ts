@@ -8,7 +8,8 @@
  */
 import { all, get, getSetting, run, tx, type DB } from './db.ts';
 import { addMonths, currentMonth, daysInMonth, monthDiff, todayISO } from '../shared/months.ts';
-import { balanceCheck, effectiveTerms, latestStatement, ledger, type CardTerms } from './cardledger.ts';
+import { effectiveTerms, latestStatement, type CardTerms } from './cardledger.ts';
+import { cardOwed } from './balances.ts';
 
 export interface CategoryRow {
   id: number;
@@ -318,18 +319,15 @@ export function getBudget(db: DB, month: string): BudgetMonth {
   // The bank's bill or balance is the truth for what's owed now (the app may not have the card's whole history).
   if (month >= currentMonth())
     for (const card of cards.values()) {
+      // The same "owed now" as Kontoer and Kredittkort (balanceNow).
+      card.owed = Math.max(0, cardOwed(db, card.accountId));
       const bank = latestStatement(db, card.accountId);
-      const check = balanceCheck(db, card.accountId, bank);
-      if (!bank && !check) continue;
       const terms = get<CardTerms & { id: number }>(
         db,
         'SELECT id, statement_day, due_day, interest_rate, credit_limit, free_days, min_pay_pct, min_pay_kr FROM accounts WHERE id = ?',
         card.accountId,
       );
-      if (!terms) continue;
-      const t = effectiveTerms(terms, bank);
-      card.owed = Math.max(0, ledger(db, t, budgetStart(db), todayISO(), bank, check).owed);
-      card.dueDay = t.due_day;
+      if (terms) card.dueDay = effectiveTerms(terms, bank).due_day;
     }
 
   let totalAssigned = 0;

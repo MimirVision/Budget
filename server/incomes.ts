@@ -65,7 +65,7 @@ export function incomesFor(db: DB, month: string, today = todayISO()): IncomeSta
  * looked at (assigning ahead in December can count on both November's and December's pay). Past months: nothing.
  */
 export function incomeOutlook(db: DB, month: string, today = todayISO()) {
-  const now = currentMonth();
+  const now = today.slice(0, 7);
   const items = incomesFor(db, month, today);
   let pending = 0;
   let next: { name: string; date: string; amount: number } | null = null;

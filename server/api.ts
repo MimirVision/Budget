@@ -9,6 +9,7 @@ import { payday, syncHealth, tips } from './insights.ts';
 import { listPayees, renamePayee, setPayeeCategory } from './payeeAdmin.ts';
 import { addIncome, deleteIncome, incomeOutlook, updateIncome } from './incomes.ts';
 import { cardAlerts, cardOverview, deleteStatement, saveStatement, syncCardBalances, type StatementInput } from './cards.ts';
+import { balanceNow, removeBalance, setBalance } from './balances.ts';
 import { expectRefund, listRefunds } from './refunds.ts';
 import { addBill, deleteBill, listBills, syncBillTargets, updateBill, type BillInput } from './bills.ts';
 import { dismissDuplicates, findDuplicates, mergeDuplicates } from './duplicates.ts';
@@ -213,12 +214,12 @@ export function createApi(db: DB, appConfig: AppConfig = {}) {
       lateRefunds: listRefunds(db)
         .filter((r) => !r.resolved_transaction_id && r.days > 14)
         .map((r) => ({ id: r.id, payee: r.payee, amount: r.amount, days: r.days })),
-      // A synced account shows the bank's own balance: the bank is the truth. Others add up their transactions.
-      accounts: accounts.map((a) => ({
-        ...a,
-        balance: a.connection_id && a.bank_balance !== null ? a.bank_balance : a.app_balance,
-        balance_from_bank: !!(a.connection_id && a.bank_balance !== null),
-      })),
+      // The bank's newest balance (or one you typed in) plus what has happened since; the transactions added up
+      // when there's none. The same rule as Kredittkort and the card pots (balanceNow).
+      accounts: accounts.map((a) => {
+        const now = balanceNow(db, a.id);
+        return { ...a, balance: now.balance, balance_from_bank: !!now.anchor, balance_source: now.anchor?.source ?? null, balance_date: now.anchor?.date ?? null };
+      }),
       autoApprove: autoApproveOn(db),
       attention,
       categories: all<any>(
@@ -734,6 +735,22 @@ export function createApi(db: DB, appConfig: AppConfig = {}) {
     }
   });
 
+
+  // What the bank (or its app) says is owed on the card right now: counts until the bank gives a newer balance.
+  api.post('/cards/:id/balance', async (c) => {
+    const { owed, date } = await c.req.json<{ owed: number; date?: string }>();
+    const id = Number(c.req.param('id'));
+    if (!get(db, "SELECT 1 FROM accounts WHERE id = ? AND kind = 'credit'", id)) badRequest('Fant ikke kortet');
+    if (!Number.isFinite(Number(owed))) badRequest('Skriv inn det dere skylder');
+    const day = date ?? todayISO();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day > todayISO()) badRequest('Datoen kan ikke være frem i tid');
+    // What's owed, whichever sign it was typed with (the bank's app often shows it as minus).
+    return c.json({ id: setBalance(db, id, -Math.abs(Math.round(Number(owed))), day) });
+  });
+  api.delete('/cards/:id/balance/:bid', (c) => {
+    removeBalance(db, Number(c.req.param('id')), Number(c.req.param('bid')));
+    return c.json({ ok: true });
+  });
 
   api.delete('/cards/:id/statement/:sid', (c) => {
     deleteStatement(db, Number(c.req.param('id')), Number(c.req.param('sid')));

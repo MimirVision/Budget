@@ -56,7 +56,14 @@ export interface Provider {
     remoteId: string,
     since: string,
     psu?: PsuContext,
-  ): Promise<{ transactions: RemoteTxn[]; pending?: RemoteTxn[]; balance?: number; data?: Record<string, any> }>;
+  ): Promise<{
+    transactions: RemoteTxn[];
+    pending?: RemoteTxn[];
+    balance?: number;
+    /** The day the balance is from (YYYY-MM-DD), when the bank says. Some banks' balance is days old. */
+    balanceDate?: string;
+    data?: Record<string, any>;
+  }>;
 }
 
 /**

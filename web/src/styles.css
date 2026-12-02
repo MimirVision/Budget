@@ -5991,3 +5991,16 @@ kbd {
     font-size: 15px;
   }
 }
+
+/* Kredittkort → Oppdater → Saldo nå: what the app has now, and where it comes from */
+.cc-now {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.cc-now strong {
+  font-size: 18px;
+}

@@ -1146,7 +1146,8 @@ function EditAccount({ account, onClose, onSaved }: { account: Account; onClose:
       )}
       {account.balance_from_bank ? (
         <p className="small muted" style={{ margin: 0 }}>
-          Saldoen ({kr(account.balance)}) kommer rett fra banken ved hver synk, så den trenger aldri å rettes her.
+          Saldoen ({kr(account.balance)}) er det banken sist oppga, pluss det som har skjedd siden.
+          {account.kind === 'credit' ? ' Stemmer den ikke, skriv inn saldoen under Kredittkort → Oppdater.' : ''}
         </p>
       ) : (
         <label className="field">

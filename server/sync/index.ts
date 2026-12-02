@@ -1,6 +1,7 @@
 import { all, get, getSetting, run, tx, type DB } from '../db.ts';
 import { addFreshStartOpening, followBankAfterFreshStart } from '../freshstart.ts';
 import { autoApprove, ingest, type IngestResult } from '../ingest.ts';
+import { recordBankBalance } from '../balances.ts';
 import { cleanPayee } from '../payees.ts';
 import { addDays, todayISO } from '../../shared/months.ts';
 import { enableBanking } from './enablebanking.ts';
@@ -177,7 +178,7 @@ export async function syncConnection(
       for (const k of ['added', 'autoApproved', 'duplicates', 'matched', 'categorized', 'transfers'] as const) total[k] += r[k];
       total.ids.push(...r.ids);
       if (result.balance !== undefined) {
-        run(db, "UPDATE accounts SET bank_balance = ?, bank_balance_at = datetime('now') WHERE id = ?", result.balance, link.account_id);
+        recordBankBalance(db, link.account_id, result.balance, result.balanceDate);
         if (!last) seedOpeningBalance(db, link.account_id, result.balance);
         else followBankAfterFreshStart(db, link.account_id);
       }
