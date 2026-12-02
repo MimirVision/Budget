@@ -9,11 +9,10 @@
 import { all, get, run, type DB } from './db.ts';
 import { budgetStart, getBudget } from './budget.ts';
 import { addDays, dayDiff, todayISO } from '../shared/months.ts';
+import { balanceNow, setBalance, type Anchor } from './balances.ts';
 import {
-  balanceCheck,
   closesAround,
   dueFor,
-  type BalanceCheck,
   effectiveTerms,
   latestStatement,
   ledger,
@@ -49,8 +48,15 @@ export interface CardOverview extends CardTerms {
     /** The amount is the bank's, entered from the bill. */
     fromBank: boolean;
   };
-  /** The bill entered from the bank, if any, and what the app's own balance says. */
-  bank: { statement: CardStatement | null; newer: boolean; appOwed: number; balance: BalanceCheck | null };
+  /** The bill entered from the bank, if any, the balance it all starts from, and what the transactions alone say. */
+  bank: {
+    statement: CardStatement | null;
+    newer: boolean;
+    appOwed: number;
+    balance: { owed: number; date: string; source: Anchor['source']; id?: number } | null;
+    /** Purchases (+) and payments (−) since that balance, already in `owed`. */
+    since: number;
+  };
   /** The period running now. */
   current: { from: string; closes: string; spent: number; due: string };
   /** Bought today: interest-free until… */
@@ -99,11 +105,12 @@ export function cardOverview(db: DB, today = todayISO()): CardOverview[] {
     const lastDue = bank && bank.closed === last ? { due: bank.due, estimate: false } : dueFor(last, prev, c);
     const nextDue = dueFor(next, last, c);
 
-    const check = balanceCheck(db, card.id, bank);
-    const book = ledger(db, c, start, today, bank, check);
+    // What's owed now: the bank's newest balance (or the one you typed in) plus what has happened since. The same
+    // number as in Kontoer and the card pot in Budsjett.
+    const now = balanceNow(db, card.id, today);
+    const book = ledger(db, c, start, today, bank, -now.balance, now.anchor?.date ?? null);
     const owed = Math.max(0, book.owed);
-    // What the app's own balance (Kontoer) says, to show when it doesn't match the bank.
-    const appOwed = -(get<{ s: number }>(db, 'SELECT COALESCE(SUM(amount), 0) AS s FROM transactions WHERE account_id = ? AND date >= ? AND date <= ?', c.id, start, today)!.s);
+    const appOwed = -now.appBalance;
 
     // The last closed bill: what was on it, and how much of it (plus anything older) is still unpaid.
     const lastPeriod = book.periods.find((p) => p.closes === last);
@@ -176,7 +183,8 @@ export function cardOverview(db: DB, today = todayISO()): CardOverview[] {
         // A newer bill has closed since the one entered: worked out from transactions until it's entered too.
         newer: !!bank && last > bank.closed,
         appOwed,
-        balance: check,
+        balance: now.anchor ? { owed: -now.anchor.balance, date: now.anchor.date, source: now.anchor.source, id: now.anchor.id } : null,
+        since: now.anchor ? now.anchor.balance - now.balance : 0,
       },
       available: c.credit_limit ? c.credit_limit - owed : null,
       statement: { closed: last, due: lastPeriod?.due ?? lastDue.due, amount: billed, paid, left, status, minimum, dueIsEstimate: lastDue.estimate, fromBank: !!lastPeriod?.fromBank },
@@ -225,17 +233,17 @@ export function saveStatement(db: DB, accountId: number, input: StatementInput, 
   const balanceDate = balance === null ? null : input.balance_date || today;
   if (balanceDate && (!ISO.test(balanceDate) || balanceDate < closed || balanceDate > today))
     throw new Error('Saldoen må være fra fakturadatoen eller senere, og ikke frem i tid');
+  // A balance given with the bill is a typed-in balance like any other (what's owed, whatever the sign).
+  if (balance !== null && balanceDate) setBalance(db, accountId, -Math.abs(balance), balanceDate);
   return Number(
     run(
       db,
-      'INSERT INTO card_statements(account_id, closed, due, amount, minimum, balance, balance_date) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO card_statements(account_id, closed, due, amount, minimum) VALUES (?, ?, ?, ?, ?)',
       accountId,
       closed,
       due,
       amount,
       minimum,
-      balance,
-      balanceDate,
     ).lastInsertRowid,
   );
 }

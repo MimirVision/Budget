@@ -45,7 +45,9 @@ interface Card {
     statement: BankStatement | null;
     newer: boolean;
     appOwed: number;
-    balance: { owed: number; date: string; source: 'manual' | 'csv' | 'sync' } | null;
+    balance: { owed: number; date: string; source: 'manual' | 'csv' | 'sync' | 'bill'; id?: number } | null;
+    /** More owed (+) or less (−) since that balance, already in `owed`. */
+    since: number;
   };
   current: { from: string; closes: string; spent: number; due: string };
   freeToday: { days: number; until: string };
@@ -104,12 +106,12 @@ const when = (d: string) => {
   const n = dayDiff(todayISO(), d);
   return n === 0 ? 'i dag' : n === 1 ? 'i morgen' : n > 0 ? `om ${days(n)}` : `${days(-n)} siden`;
 };
-const SOURCE = { manual: 'lagt inn', csv: 'fra CSV', sync: 'fra banken' } as const;
+const SOURCE = { manual: 'Skrevet inn', csv: 'Fra CSV', sync: 'Fra banken', bill: 'Fra fakturaen' } as const;
 
 export default function CardsPage() {
   const [cards, setCards] = useState<Card[] | null>(null);
   const [editing, setEditing] = useState<Card | null>(null);
-  const [billFor, setBillFor] = useState<Card | null>(null);
+  const [billFor, setBillFor] = useState<{ card: Card; tab: 'saldo' | 'bill' } | null>(null);
   const { version } = useStore();
   const load = () => api.get<Card[]>('/cards').then(setCards);
   useEffect(() => {
@@ -134,13 +136,14 @@ export default function CardsPage() {
         <div className="stack" style={{ gap: 18 }}>
           {cards.length > 1 && <Total cards={cards} />}
           {cards.map((c) => (
-            <CardPanel key={c.id} c={c} onEdit={() => setEditing(c)} onBill={() => setBillFor(c)} onChanged={load} />
+            <CardPanel key={c.id} c={c} onEdit={() => setEditing(c)} onBill={(tab = 'saldo') => setBillFor({ card: c, tab })} onChanged={load} />
           ))}
         </div>
       )}
       {billFor && (
         <StatementEditor
-          card={billFor}
+          card={billFor.card}
+          tab={billFor.tab}
           onClose={() => setBillFor(null)}
           onSaved={() => {
             setBillFor(null);
@@ -219,15 +222,14 @@ function Total({ cards }: { cards: Card[] }) {
 
 type Tab = 'buys' | 'bills' | 'insight';
 
-function CardPanel({ c, onEdit, onBill, onChanged }: { c: Card; onEdit: () => void; onBill: () => void; onChanged: () => void }) {
+function CardPanel({ c, onEdit, onBill, onChanged }: { c: Card; onEdit: () => void; onBill: (tab?: 'saldo' | 'bill') => void; onChanged: () => void }) {
   const wallet = usePrefs().prefs.cardWallet;
   const [tab, setTab] = useState<Tab>('buys');
   const used = c.credit_limit ? Math.min(100, (c.owed / c.credit_limit) * 100) : null;
+  // Where the number comes from: the newest balance there is, plus what has happened since.
   const source = c.bank.balance
-    ? `Saldo ${SOURCE[c.bank.balance.source]} ${dayLabel(c.bank.balance.date)}`
-    : c.bank.statement
-      ? `Regning fra banken ${dayLabel(c.bank.statement.closed)}`
-      : 'Beregnet fra transaksjonene';
+    ? `${SOURCE[c.bank.balance.source]} ${dayLabel(c.bank.balance.date)}${c.bank.since ? ` ${c.bank.since > 0 ? '+' : '−'} ${kr(Math.abs(c.bank.since))} siden` : ''}`
+    : 'Beregnet fra transaksjonene';
   const unpaid = c.purchases.filter((p) => p.status !== 'paid').length;
 
   return (
@@ -246,7 +248,7 @@ function CardPanel({ c, onEdit, onBill, onChanged }: { c: Card; onEdit: () => vo
             </div>
           </div>
           <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
-            <button className="btn sm cc-face-btn" onClick={onBill}>
+            <button className="btn sm cc-face-btn" onClick={() => onBill('saldo')}>
               <Icon name="bank" size={15} /> Oppdater
             </button>
             <button className="btn sm cc-face-btn icon-only" onClick={onEdit} aria-label="Vilkår for kortet">
@@ -482,19 +484,24 @@ function Answer({ c, onEdit }: { c: Card; onEdit: () => void }) {
 }
 
 /** At most a few short lines about what would make the numbers better, each with its fix. */
-function Notes({ c, onBill, onEdit, onChanged }: { c: Card; onBill: () => void; onEdit: () => void; onChanged: () => void }) {
-  const toast = useToast();
+function Notes({ c, onBill, onEdit }: { c: Card; onBill: (tab?: 'saldo' | 'bill') => void; onEdit: () => void; onChanged: () => void }) {
   const exact = !!c.bank.statement || !!c.bank.balance;
   const notes: Array<{ key: string; text: string; action: string; run: () => void; warn?: boolean }> = [];
   if (!exact)
     notes.push({
       key: 'bank',
-      text: 'Tallene er beregnet fra transaksjonene. Legg inn regningen, eller importer en CSV med saldo, for eksakte tall.',
-      action: 'Legg inn',
-      run: onBill,
+      text: 'Tallene er beregnet fra transaksjonene. Skriv inn saldoen fra banken, så blir de eksakte.',
+      action: 'Skriv inn saldo',
+      run: () => onBill('saldo'),
     });
   else if (c.bank.newer)
-    notes.push({ key: 'newer', text: `Ny regning ble laget ${dayLabel(c.statement.closed)}.`, action: 'Legg den inn', run: onBill, warn: true });
+    notes.push({
+      key: 'newer',
+      text: `Ny faktura ble laget ${dayLabel(c.statement.closed)}. Beløpet er beregnet; legg den inn for eksakt beløp og forfall.`,
+      action: 'Legg den inn',
+      run: () => onBill('bill'),
+      warn: !c.bank.balance || c.bank.balance.source === 'bill',
+    });
   if (!c.interest_rate)
     notes.push({ key: 'terms', text: 'Legg inn renten, så ser du hva det koster å betale for sent.', action: 'Vilkår', run: onEdit });
   if (!notes.length) return null;
@@ -731,113 +738,145 @@ function Insight({ c, onEdit }: { c: Card; onEdit: () => void }) {
   );
 }
 
-/** Legg inn regningen: the amount to pay and the dates, as the bank's bill says. Optionally the balance now. */
-function StatementEditor({ card, onClose, onSaved }: { card: Card; onClose: () => void; onSaved: () => void }) {
+/**
+ * Oppdater fra banken. Saldo nå: what the bank (or its app) says is owed right now, the quick fix when the number is
+ * off. Faktura: the bill, so its amount and due date are exact.
+ */
+function StatementEditor({ card, tab: startTab, onClose, onSaved }: { card: Card; tab: 'saldo' | 'bill'; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
+  const [tab, setTab] = useState(startTab);
   const prev = card.bank.statement;
   const fresh = !prev || card.bank.newer;
   const [amount, setAmount] = useState(fresh ? 0 : prev!.amount);
   const [due, setDue] = useState(fresh ? card.statement.due : prev!.due);
   const [closed, setClosed] = useState(fresh ? card.statement.closed : prev!.closed);
   const [minimum, setMinimum] = useState(fresh ? 0 : prev!.minimum ?? 0);
-  const [withBalance, setWithBalance] = useState(!fresh && prev!.balance !== null);
-  const [balance, setBalance] = useState(!fresh && prev!.balance !== null ? prev!.balance : 0);
-  const [balanceDate, setBalanceDate] = useState(!fresh && prev!.balance_date ? prev!.balance_date : todayISO());
+  const [owed, setOwed] = useState(0);
+  const [owedDate, setOwedDate] = useState(todayISO());
+  const typed = card.bank.balance?.source === 'manual' ? card.bank.balance : null;
 
-  const save = async () => {
+  const saveBill = async () => {
     try {
-      await api.post(`/cards/${card.id}/statement`, {
-        closed,
-        due,
-        amount,
-        minimum: minimum || null,
-        balance: withBalance ? balance : null,
-        balance_date: withBalance ? balanceDate : null,
-      });
-      toast('Regningen er lagt inn. Kortet regnes nå ut fra den');
+      await api.post(`/cards/${card.id}/statement`, { closed, due, amount, minimum: minimum || null });
+      toast('Fakturaen er lagt inn');
       onSaved();
     } catch (e: any) {
       toast(e.message, { error: true });
     }
   };
-  const remove = async () => {
+  const saveOwed = async () => {
     try {
-      await api.del(`/cards/${card.id}/statement/${prev!.id}`);
-      toast('Regningen er fjernet. Appen regner ut fra transaksjonene igjen');
+      await api.post(`/cards/${card.id}/balance`, { owed, date: owedDate });
+      toast(`${card.name}: ${kr(Math.abs(owed))} skyldig fra ${owedDate === todayISO() ? 'i dag' : dayLabel(owedDate)}`);
       onSaved();
     } catch (e: any) {
       toast(e.message, { error: true });
     }
+  };
+  const removeBill = async () => {
+    await api.del(`/cards/${card.id}/statement/${prev!.id}`);
+    toast('Fakturaen er fjernet');
+    onSaved();
+  };
+  const removeTyped = async () => {
+    await api.del(`/cards/${card.id}/balance/${typed!.id}`);
+    toast('Saldoen du skrev inn er fjernet');
+    onSaved();
   };
 
   return (
     <Modal
-      title={`Oppdater ${card.name} fra banken`}
+      title={`Oppdater ${card.name}`}
       onClose={onClose}
       footer={
-        <>
-          {prev && !fresh && (
-            <button className="btn ghost danger" onClick={remove} style={{ marginRight: 'auto' }}>
-              Fjern
+        tab === 'saldo' ? (
+          <>
+            {typed?.id && (
+              <button className="btn ghost danger" onClick={removeTyped} style={{ marginRight: 'auto' }}>
+                Fjern den du skrev inn
+              </button>
+            )}
+            <button className="btn ghost" onClick={onClose}>
+              Avbryt
             </button>
-          )}
-          <button className="btn ghost" onClick={onClose}>
-            Avbryt
-          </button>
-          <button className="btn primary" onClick={save} disabled={!closed || !due || (withBalance && !balance)}>
-            Lagre
-          </button>
-        </>
+            <button className="btn primary" onClick={saveOwed} disabled={!owed}>
+              Lagre
+            </button>
+          </>
+        ) : (
+          <>
+            {prev && !fresh && (
+              <button className="btn ghost danger" onClick={removeBill} style={{ marginRight: 'auto' }}>
+                Fjern
+              </button>
+            )}
+            <button className="btn ghost" onClick={onClose}>
+              Avbryt
+            </button>
+            <button className="btn primary" onClick={saveBill} disabled={!closed || !due || !amount}>
+              Lagre
+            </button>
+          </>
+        )
       }
     >
-      <p className="small muted" style={{ margin: 0 }}>
-        Fra fakturaen eller nettbanken. Beløpet blir stående som fasit for denne regningen; alt etter fakturadatoen regnes ut fra transaksjonene.
-      </p>
-      <label className="field">
-        Å betale (hele regningen)
-        <MoneyInput value={amount} onCommit={setAmount} placeholder="f.eks. 4 812,50" autoFocus />
-      </label>
-      <div className="row" style={{ alignItems: 'flex-end' }}>
-        <label className="field" style={{ flex: '1 1 140px' }}>
-          Forfallsdato
-          <input className="input" type="date" value={due} onChange={(e) => setDue(e.target.value)} />
-        </label>
-        <label className="field" style={{ flex: '1 1 140px' }}>
-          Fakturadato
-          <input className="input" type="date" value={closed} max={todayISO()} onChange={(e) => setClosed(e.target.value)} />
-        </label>
+      <div className="seg" role="tablist" style={{ alignSelf: 'flex-start' }}>
+        <button role="tab" aria-selected={tab === 'saldo'} className={tab === 'saldo' ? 'on' : ''} onClick={() => setTab('saldo')}>
+          Saldo nå
+        </button>
+        <button role="tab" aria-selected={tab === 'bill'} className={tab === 'bill' ? 'on' : ''} onClick={() => setTab('bill')}>
+          Faktura
+        </button>
       </div>
-      <label className="field">
-        Minstebeløp (valgfritt)
-        <MoneyInput value={minimum} onCommit={setMinimum} placeholder="står på fakturaen" />
-      </label>
-      {card.bank.balance && card.bank.balance.source !== 'manual' && (
-        <div className="callout info small">
-          <Icon name="bank" size={16} />
-          <span>
-            Saldoen {SOURCE[card.bank.balance.source]} {dayLabel(card.bank.balance.date)} ({kr(card.bank.balance.owed)}) brukes automatisk. Importer en ny CSV
-            for å oppdatere den.
-          </span>
-        </div>
-      )}
-      <label className="check small">
-        <input type="checkbox" checked={withBalance} onChange={(e) => setWithBalance(e.target.checked)} />
-        <span>
-          <strong>Skriv inn saldoen nå</strong>
-          <span className="muted"> · totalen banken sier dere skylder i dag, også det som ikke er fakturert</span>
-        </span>
-      </label>
-      {withBalance && (
-        <div className="row" style={{ alignItems: 'flex-end' }}>
-          <label className="field" style={{ flex: '1 1 140px' }}>
-            Saldo (skyldig)
-            <MoneyInput value={balance} onCommit={setBalance} placeholder="fra nettbanken" />
+
+      {tab === 'saldo' ? (
+        <>
+          <div className="cc-now small">
+            <span className="muted">Appen regner nå</span>
+            <strong className="num">{kr(card.owed)} skyldig</strong>
+            <span className="muted">
+              {card.bank.balance
+                ? `${SOURCE[card.bank.balance.source]} ${dayLabel(card.bank.balance.date)} (${kr(card.bank.balance.owed)})${card.bank.since ? `, ${card.bank.since > 0 ? '+' : '−'}${kr(Math.abs(card.bank.since))} siden` : ''}`
+                : 'ut fra transaksjonene'}
+            </span>
+          </div>
+          <label className="field">
+            Skyldig nå, slik banken viser det
+            <MoneyInput value={owed} onCommit={setOwed} placeholder="f.eks. 33 890" autoFocus ariaLabel="Skyldig nå" />
+            <span className="help">Med eller uten minus, det regnes som det dere skylder. Ta med det som ikke er fakturert ennå.</span>
           </label>
-          <label className="field" style={{ flex: '1 1 140px' }}>
+          <label className="field" style={{ maxWidth: 220 }}>
             Per dato
-            <input className="input" type="date" value={balanceDate} min={closed} max={todayISO()} onChange={(e) => setBalanceDate(e.target.value)} />
+            <input className="input" type="date" value={owedDate} max={todayISO()} onChange={(e) => setOwedDate(e.target.value)} />
           </label>
-        </div>
+          <p className="small muted" style={{ margin: 0 }}>
+            Brukes til banken melder en nyere saldo. Kjøp og innbetalinger etter datoen legges til av seg selv.
+          </p>
+        </>
+      ) : (
+        <>
+          <p className="small muted" style={{ margin: 0 }}>
+            Fra fakturaen. Da blir beløpet og forfallet eksakte, og det som er betalt siden trekkes fra.
+          </p>
+          <label className="field">
+            Å betale (hele fakturaen)
+            <MoneyInput value={amount} onCommit={setAmount} placeholder="f.eks. 4 812,50" autoFocus ariaLabel="Å betale" />
+          </label>
+          <div className="row" style={{ alignItems: 'flex-end' }}>
+            <label className="field" style={{ flex: '1 1 140px' }}>
+              Forfallsdato
+              <input className="input" type="date" value={due} onChange={(e) => setDue(e.target.value)} />
+            </label>
+            <label className="field" style={{ flex: '1 1 140px' }}>
+              Fakturadato
+              <input className="input" type="date" value={closed} max={todayISO()} onChange={(e) => setClosed(e.target.value)} />
+            </label>
+          </div>
+          <label className="field">
+            Minstebeløp (valgfritt)
+            <MoneyInput value={minimum} onCommit={setMinimum} placeholder="står på fakturaen" />
+          </label>
+        </>
       )}
     </Modal>
   );

@@ -239,9 +239,11 @@ describe('Kredittkort', () => {
     // Bill 1 600 + Rema 200 would be 1 800, but the bank said 1 700: a payment of 100 the app hasn't seen.
     expect(c.owed).toBe(170000);
     expect(c.breakdown).toMatchObject({ nextBill: 150000, unbilled: 20000 });
+    // A bank balance older than the bill: the bill is the newest word, so it's what the numbers start from.
     run(db, "UPDATE accounts SET bank_balance_at = '2026-10-20 10:00:00' WHERE id = ?", card);
     [c] = cardOverview(db, '2026-11-05');
-    expect(c.bank.balance).toBeNull();
+    expect(c.bank.balance).toMatchObject({ owed: 160000, date: '2026-10-31', source: 'bill' });
+    expect(c.owed).toBe(180000);
   });
 
   it('works out what is unpaid from a balance alone: the newest purchases, also from before the start date', () => {

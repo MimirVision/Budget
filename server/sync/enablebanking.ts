@@ -138,15 +138,22 @@ export const enableBanking: Provider = {
     } while (continuation && ++guard < 50);
 
     let balance: number | undefined;
+    let balanceDate: string | undefined;
     try {
       const b = await call(db, 'GET', `/accounts/${encodeURIComponent(remoteId)}/balances`, undefined, psu);
       const pick =
         b.balances?.find((x: any) => ['CLBD', 'ITBD', 'XPCD'].includes(x.balance_type)) ?? b.balances?.[0];
-      if (pick) balance = toOre(pick.balance_amount?.amount ?? 0);
+      if (pick) {
+        balance = toOre(pick.balance_amount?.amount ?? 0);
+        // Which day the balance is from. A closing balance (CLBD) is often yesterday's or older; without this the
+        // app would think the newest transactions are already in it.
+        const day = String(pick.reference_date ?? pick.last_change_date_time ?? '').slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(day)) balanceDate = day;
+      }
     } catch {
       // Balances are a nice-to-have.
     }
-    return { transactions, pending, balance };
+    return { transactions, pending, balance, balanceDate };
   },
 };
 

@@ -200,6 +200,15 @@ CREATE TABLE IF NOT EXISTS card_statements (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS card_statements_account ON card_statements(account_id);
+-- A balance you typed in from the bank (Kredittkort → Oppdater → Saldo nå), in the account's own sign.
+CREATE TABLE IF NOT EXISTS balance_checks (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  balance INTEGER NOT NULL,
+  date TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS balance_checks_account ON balance_checks(account_id, date);
 
 CREATE TABLE IF NOT EXISTS pending_auth (
   state TEXT PRIMARY KEY,
@@ -234,6 +243,12 @@ const MIGRATIONS = [
   'ALTER TABLE transactions ADD COLUMN auto_approved INTEGER NOT NULL DEFAULT 0',
   // You said "Nei, ikke en overføring": never guess it as one again.
   'ALTER TABLE transactions ADD COLUMN not_transfer INTEGER NOT NULL DEFAULT 0',
+  // Balances typed in with a bill moved to their own table (once). What's owed, whichever sign it was typed with.
+  `INSERT INTO balance_checks(account_id, balance, date)
+     SELECT s.account_id, -abs(s.balance), s.balance_date FROM card_statements s
+      WHERE s.balance IS NOT NULL AND s.balance_date IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM balance_checks b WHERE b.account_id = s.account_id AND b.date = s.balance_date)`,
+  "UPDATE card_statements SET balance = NULL, balance_date = NULL WHERE balance IS NOT NULL",
 ];
 
 export function initSchema(db: DB) {
