@@ -1,6 +1,6 @@
 import { all, get, getSetting, run, tx, type DB } from '../db.ts';
 import { addFreshStartOpening, followBankAfterFreshStart } from '../freshstart.ts';
-import { autoApprove, ingest, type IngestResult } from '../ingest.ts';
+import { autoApprove, ingest, settleWithBank, type IngestResult } from '../ingest.ts';
 import { recordBankBalance } from '../balances.ts';
 import { cleanPayee } from '../payees.ts';
 import { addDays, todayISO } from '../../shared/months.ts';
@@ -174,6 +174,8 @@ export async function syncConnection(
         run(db, 'UPDATE connections SET data = ? WHERE id = ?', JSON.stringify(data), connectionId);
       }
       const r = ingest(db, link.account_id, result.transactions, conn.provider, { since });
+      // The bank's rows are what counts: what the app made itself on this account gives way to them.
+      r.matched += settleWithBank(db, link.account_id, conn.provider);
       if (result.pending) replacePending(db, link.account_id, result.pending);
       for (const k of ['added', 'autoApproved', 'duplicates', 'matched', 'categorized', 'transfers'] as const) total[k] += r[k];
       total.ids.push(...r.ids);

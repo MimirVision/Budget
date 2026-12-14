@@ -5,7 +5,7 @@
  */
 import { all, get, getSetting, run, tx, type DB } from './db.ts';
 import { cleanPayee, matchMerchant } from './payees.ts';
-import { addDays, dayDiff } from '../shared/months.ts';
+import { addDays, dayDiff, todayISO } from '../shared/months.ts';
 import { matchRefunds } from './refunds.ts';
 
 export interface IncomingTxn {
@@ -240,8 +240,8 @@ export function transferToAccount(db: DB, txnId: number, accountId: number): num
      ORDER BY abs(julianday(date) - julianday(?)) LIMIT 1`,
     accountId,
     -t.amount,
-    addDays(t.date, -5),
-    addDays(t.date, 5),
+    addDays(t.date, -SETTLE_DAYS),
+    addDays(t.date, SETTLE_DAYS),
     t.date,
   );
   let otherId = existing?.id;
@@ -561,4 +561,88 @@ export function withImportHashes<T extends { date: string; amount: number; descr
     seen.set(base, n + 1);
     return { ...r, importHash: `${base}|${n}` };
   });
+}
+
+/** How far apart the bank's date and the app's own can be for the same money (a transfer can take days to book). */
+const SETTLE_DAYS = 10;
+
+/**
+ * After a sync, the bank's rows are what counts on a synced account. Anything the app made itself there (the other
+ * half of a transfer you marked, something typed in by hand) is replaced by the bank's row for the same money: the
+ * same amount within ten days. What you gave the app's row (transfer link, category, note, receipts) moves to the
+ * bank's row, so there's never two of the same thing, and nothing is left that only the app knows about.
+ * Returns how many were replaced.
+ */
+export function settleWithBank(db: DB, accountId: number, source: string, today = todayISO()): number {
+  const from = addDays(today, -60);
+  type T = {
+    id: number;
+    date: string;
+    amount: number;
+    category_id: number | null;
+    memo: string | null;
+    reviewed: number;
+    transfer_id: number | null;
+  };
+  const mine = all<T>(
+    db,
+    `SELECT id, date, amount, category_id, memo, reviewed, transfer_id FROM transactions
+      WHERE account_id = ? AND source IN ('manual', 'transfer') AND external_id IS NULL AND import_hash IS NULL
+        AND payee NOT IN ('Startsaldo', 'Saldojustering') AND date >= ? ORDER BY date, id`,
+    accountId,
+    from,
+  );
+  if (!mine.length) return 0;
+  // The bank's rows nothing else has claimed: not the half of a transfer already.
+  const banks = all<T>(
+    db,
+    `SELECT id, date, amount, category_id, memo, reviewed, transfer_id FROM transactions
+      WHERE account_id = ? AND source = ? AND transfer_id IS NULL AND date >= ? ORDER BY date, id`,
+    accountId,
+    source,
+    addDays(from, -SETTLE_DAYS),
+  );
+  const used = new Set<number>();
+  let n = 0;
+  tx(db, () => {
+    for (const a of mine) {
+      const b = banks
+        .filter((x) => !used.has(x.id) && x.amount === a.amount && Math.abs(dayDiff(x.date, a.date)) <= SETTLE_DAYS)
+        .sort((x, y) => Math.abs(dayDiff(x.date, a.date)) - Math.abs(dayDiff(y.date, a.date)))[0];
+      if (!b) continue;
+      used.add(b.id);
+      // What hangs off the app's row moves to the bank's.
+      run(db, 'UPDATE attachments SET transaction_id = ? WHERE transaction_id = ?', b.id, a.id);
+      run(db, 'UPDATE refunds SET transaction_id = ? WHERE transaction_id = ?', b.id, a.id);
+      run(db, 'UPDATE refunds SET resolved_transaction_id = ? WHERE resolved_transaction_id = ?', b.id, a.id);
+      run(db, 'UPDATE transactions SET suggested_transfer_id = NULL WHERE suggested_transfer_id = ?', a.id);
+      if (!b.memo && a.memo) run(db, 'UPDATE transactions SET memo = ? WHERE id = ?', a.memo, b.id);
+      if (a.transfer_id) {
+        // The bank's row becomes this half of the transfer (linkTransfer drops the app's row and works out whether a
+        // category stays, as for any transfer). A category the app guessed for it on its own doesn't count.
+        run(
+          db,
+          `UPDATE transactions SET category_id = COALESCE(?, CASE WHEN auto_approved = 1 THEN NULL ELSE category_id END),
+             suggested_category_id = NULL, auto_approved = 0 WHERE id = ?`,
+          a.category_id,
+          b.id,
+        );
+        linkTransfer(db, b.id, a.transfer_id);
+      } else {
+        const splits = get<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM splits WHERE transaction_id = ?', a.id)!.n;
+        if (splits && !b.category_id) {
+          run(db, 'DELETE FROM splits WHERE transaction_id = ?', b.id);
+          run(db, 'UPDATE splits SET transaction_id = ? WHERE transaction_id = ?', b.id, a.id);
+          run(db, 'UPDATE transactions SET category_id = NULL, reviewed = 1, auto_approved = 0 WHERE id = ?', b.id);
+        } else if (a.category_id) {
+          // What you chose for it counts over what the app guessed.
+          run(db, 'UPDATE transactions SET category_id = ?, reviewed = 1, auto_approved = 0 WHERE id = ?', a.category_id, b.id);
+        } else if (a.reviewed) run(db, 'UPDATE transactions SET reviewed = 1 WHERE id = ?', b.id);
+      }
+      run(db, 'DELETE FROM splits WHERE transaction_id = ?', a.id);
+      run(db, 'DELETE FROM transactions WHERE id = ?', a.id);
+      n++;
+    }
+  });
+  return n;
 }
