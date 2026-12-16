@@ -593,11 +593,16 @@ export function settleWithBank(db: DB, accountId: number, source: string, today 
     from,
   );
   if (!mine.length) return 0;
-  // The bank's rows nothing else has claimed: not the half of a transfer already.
-  const banks = all<T>(
+  // The bank's rows: free ones, and ones whose other half is only a copy the app made itself (a transfer marked
+  // from both ends crosses over: each bank row ends up with the app's copy of the other as its partner).
+  const banks = all<T & { partner_is_copy: number }>(
     db,
-    `SELECT id, date, amount, category_id, memo, reviewed, transfer_id FROM transactions
-      WHERE account_id = ? AND source = ? AND transfer_id IS NULL AND date >= ? ORDER BY date, id`,
+    `SELECT t.id, t.date, t.amount, t.category_id, t.memo, t.reviewed, t.transfer_id,
+            (p.id IS NOT NULL AND p.source IN ('manual', 'transfer') AND p.external_id IS NULL AND p.import_hash IS NULL) AS partner_is_copy
+       FROM transactions t LEFT JOIN transactions p ON p.id = t.transfer_id
+      WHERE t.account_id = ? AND t.source = ? AND t.date >= ?
+        AND (t.transfer_id IS NULL OR (p.source IN ('manual', 'transfer') AND p.external_id IS NULL AND p.import_hash IS NULL))
+      ORDER BY t.date, t.id`,
     accountId,
     source,
     addDays(from, -SETTLE_DAYS),
@@ -607,7 +612,14 @@ export function settleWithBank(db: DB, accountId: number, source: string, today 
   tx(db, () => {
     for (const a of mine) {
       const b = banks
-        .filter((x) => !used.has(x.id) && x.amount === a.amount && Math.abs(dayDiff(x.date, a.date)) <= SETTLE_DAYS)
+        .filter(
+          (x) =>
+            !used.has(x.id) &&
+            x.amount === a.amount &&
+            Math.abs(dayDiff(x.date, a.date)) <= SETTLE_DAYS &&
+            // A bank row that's already a transfer can only stand in for the app's half of a transfer.
+            (!x.transfer_id || (!!a.transfer_id && !!x.partner_is_copy)),
+        )
         .sort((x, y) => Math.abs(dayDiff(x.date, a.date)) - Math.abs(dayDiff(y.date, a.date)))[0];
       if (!b) continue;
       used.add(b.id);
@@ -627,7 +639,16 @@ export function settleWithBank(db: DB, accountId: number, source: string, today 
           a.category_id,
           b.id,
         );
+        // The bank row's old partner was the app's copy of the row it now links to: that copy goes too.
+        const oldPartner = b.transfer_id && b.transfer_id !== a.transfer_id ? b.transfer_id : null;
         linkTransfer(db, b.id, a.transfer_id);
+        if (oldPartner && get(db, 'SELECT 1 FROM transactions WHERE id = ?', oldPartner)) {
+          const keeper = a.transfer_id;
+          run(db, 'UPDATE attachments SET transaction_id = ? WHERE transaction_id = ?', keeper, oldPartner);
+          run(db, 'UPDATE transactions SET suggested_transfer_id = NULL WHERE suggested_transfer_id = ?', oldPartner);
+          run(db, 'DELETE FROM splits WHERE transaction_id = ?', oldPartner);
+          run(db, 'DELETE FROM transactions WHERE id = ?', oldPartner);
+        }
       } else {
         const splits = get<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM splits WHERE transaction_id = ?', a.id)!.n;
         if (splits && !b.category_id) {

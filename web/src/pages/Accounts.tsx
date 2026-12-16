@@ -135,6 +135,37 @@ export default function AccountsPage() {
         </div>
       )}
 
+      {/* The same bank account twice: a synced one, and an old one that lost its sync with the same name. */}
+      {open
+        .filter((a) => !a.connection_id)
+        .map((old) => ({ old, synced: open.find((x) => x.id !== old.id && x.connection_id && x.kind === old.kind && x.name.trim().toLowerCase() === old.name.trim().toLowerCase()) }))
+        .filter((p): p is { old: Account; synced: Account } => !!p.synced)
+        .map(({ old, synced }) => (
+          <div key={`twice-${old.id}`} className="callout warn" style={{ marginBottom: 12 }}>
+            <Icon name="alert" size={20} />
+            <div style={{ flex: 1 }}>
+              <strong>«{old.name}» ligger her to ganger</strong>: én som synkroniseres og en eldre uten synk ({kr(old.balance)}). Da kan både pengene og
+              kjøpene telles dobbelt. Slå dem sammen: like transaksjoner blir én, kategorier og notater blir med, og den gamle fjernes.
+            </div>
+            <button
+              className="btn sm primary"
+              onClick={async () => {
+                if (!confirm(`Slå sammen den gamle «${old.name}» (uten synk) med «${synced.name}» som synkroniseres?`)) return;
+                try {
+                  const r = await api.post<{ matched: number; moved: number }>(`/accounts/${old.id}/merge`, { into: synced.id });
+                  toast(`Slått sammen: ${r.matched} like ble én, ${r.moved} eldre flyttet over`);
+                  await refresh();
+                  changed();
+                } catch (e: any) {
+                  toast(e.message, { error: true });
+                }
+              }}
+            >
+              Slå sammen
+            </button>
+          </div>
+        ))}
+
       {open.length === 0 && (
         <div className="card empty" style={{ marginBottom: 16 }}>
           <div className="emoji">🏦</div>
@@ -1052,6 +1083,8 @@ function LinkAccounts({
 
 // ---------------------------------------------------------------------------------------------
 function EditAccount({ account, onClose, onSaved }: { account: Account; onClose: () => void; onSaved: () => void }) {
+  const { summary } = useStore();
+  const [mergeInto, setMergeInto] = useState<number | ''>('');
   const [name, setName] = useState(account.name);
   const [kind, setKind] = useState(account.kind);
   const [onBudget, setOnBudget] = useState(!!account.on_budget);
@@ -1158,6 +1191,45 @@ function EditAccount({ account, onClose, onSaved }: { account: Account; onClose:
           </span>
           <MoneyInput value={reconcile ?? account.bank_balance ?? account.balance} onCommit={setReconcile} />
         </label>
+      )}
+      {(summary?.accounts ?? []).some((x) => x.id !== account.id && !x.closed) && (
+        <details className="merge-box">
+          <summary className="small">Samme konto som en annen? Slå dem sammen</summary>
+          <p className="small muted" style={{ margin: '6px 0' }}>
+            Alt fra «{account.name}» flyttes inn i kontoen du velger. Transaksjoner som finnes i begge blir én, og kategorier, notater og
+            overføringer blir med. «{account.name}» fjernes etterpå.
+          </p>
+          <div className="row">
+            <select className="select" style={{ flex: '1 1 200px' }} value={mergeInto} onChange={(e) => setMergeInto(e.target.value ? Number(e.target.value) : '')}>
+              <option value="">Velg kontoen som skal bli igjen…</option>
+              {(summary?.accounts ?? [])
+                .filter((x) => x.id !== account.id && !x.closed)
+                .map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name}
+                    {x.connection_id ? ' (synkroniseres)' : ''} · {kr(x.balance)}
+                  </option>
+                ))}
+            </select>
+            <button
+              className="btn"
+              disabled={!mergeInto}
+              onClick={async () => {
+                const target = summary?.accounts.find((x) => x.id === mergeInto);
+                if (!target || !confirm(`Flytte alt fra «${account.name}» inn i «${target.name}» og fjerne «${account.name}»?`)) return;
+                try {
+                  const r = await api.post<{ matched: number; moved: number }>(`/accounts/${account.id}/merge`, { into: target.id });
+                  toast(`Slått sammen: ${r.matched} like ble én, ${r.moved} flyttet over`);
+                  onSaved();
+                } catch (e: any) {
+                  toast(e.message, { error: true });
+                }
+              }}
+            >
+              Slå sammen
+            </button>
+          </div>
+        </details>
       )}
     </Modal>
   );
