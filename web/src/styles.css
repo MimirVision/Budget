@@ -6004,3 +6004,14 @@ kbd {
 .cc-now strong {
   font-size: 18px;
 }
+
+/* Kontoer → Endre: merging an account that's in the app twice */
+.merge-box {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.merge-box > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+}

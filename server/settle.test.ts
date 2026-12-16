@@ -83,4 +83,22 @@ describe('Banken vinner: det appen laget selv byttes ut med bankens rad', () => 
     expect(settleWithBank(db, revolut, 'enablebanking', '2026-12-09')).toBe(0);
     expect(rows(revolut).length).toBe(2);
   });
+
+  it('untangles a transfer marked from both ends, where each bank row got the other app copy', () => {
+    const { db, andreas, revolut, bank, rows } = setup();
+    // 2 000 kr from Andreas to Revolut. Marked from Andreas before Revolut's row came: the app made Revolut's half.
+    const out = bank(andreas, '2026-12-01', -200000, 'Til Revolut');
+    const madeOnRevolut = transferToAccount(db, out, revolut);
+    // Revolut's row came over a week later (so not recognised), and was marked as from Andreas: since Andreas'
+    // row was taken, the app made an Andreas half too. Now each account has the money twice.
+    const inn = bank(revolut, '2026-12-09', 200000, 'Top-up fra Andreas');
+    const madeOnAndreas = transferToAccount(db, inn, andreas);
+    expect(rows(revolut).length).toBe(2);
+    expect(rows(andreas).length).toBe(2);
+    expect(settleWithBank(db, revolut, 'enablebanking', '2026-12-09')).toBe(1);
+    // One row on each account, the bank's, linked to each other. Both copies gone.
+    expect(rows(revolut)).toEqual([{ id: inn, amount: 200000, source: 'enablebanking', transfer_id: out, reviewed: 1 }]);
+    expect(rows(andreas)).toEqual([{ id: out, amount: -200000, source: 'enablebanking', transfer_id: inn, reviewed: 1 }]);
+    expect(get(db, 'SELECT id FROM transactions WHERE id IN (?, ?)', madeOnRevolut, madeOnAndreas)).toBeUndefined();
+  });
 });

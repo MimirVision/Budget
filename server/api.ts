@@ -10,6 +10,7 @@ import { listPayees, renamePayee, setPayeeCategory } from './payeeAdmin.ts';
 import { addIncome, deleteIncome, incomeOutlook, updateIncome } from './incomes.ts';
 import { cardAlerts, cardOverview, deleteStatement, saveStatement, syncCardBalances, type StatementInput } from './cards.ts';
 import { balanceNow, removeBalance, setBalance } from './balances.ts';
+import { mergeAccounts } from './accountmerge.ts';
 import { expectRefund, listRefunds } from './refunds.ts';
 import { addBill, deleteBill, listBills, syncBillTargets, updateBill, type BillInput } from './bills.ts';
 import { dismissDuplicates, findDuplicates, mergeDuplicates } from './duplicates.ts';
@@ -522,6 +523,16 @@ export function createApi(db: DB, appConfig: AppConfig = {}) {
       }
     }
     return c.json({ ok: true });
+  });
+
+  // The same bank account twice: everything moves into `into`, copies become one, and this account goes.
+  api.post('/accounts/:id/merge', async (c) => {
+    const { into } = await c.req.json<{ into: number }>();
+    try {
+      return c.json(mergeAccounts(db, Number(c.req.param('id')), Number(into)));
+    } catch (e: any) {
+      return badRequest(e.message);
+    }
   });
 
   api.delete('/accounts/:id', (c) => {

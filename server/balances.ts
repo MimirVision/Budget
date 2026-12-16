@@ -2,13 +2,9 @@
  * What an account's balance is now. One rule, used everywhere (Kontoer, the sidebar, Kredittkort and the card pots
  * in Budsjett), so the numbers always agree:
  *
- *   the newest balance the bank has given (or you typed in), on the day it's from,
- *   plus what has happened since that day.
- *
- * A bank's balance can be days old (DNB's often is), so "what has happened since" is the transactions dated after
- * it. Halves of transfers you marked, and anything typed in by hand, aren't in the bank's balance until the bank
- * books them, so those from the last days before it are added too. Without any balance from the bank, it's the
- * transactions added up, as before.
+ *   A synced account: exactly the balance the bank reports. The bank is the truth.
+ *   Otherwise: the newest balance there is (a file's, one you typed in, or a card's last bill), on the day it's
+ *   from, plus what has happened since. Without any, the transactions added up.
  */
 import { get, run, type DB } from './db.ts';
 import { addDays, todayISO } from '../shared/months.ts';
@@ -48,6 +44,8 @@ export function anchorFor(db: DB, accountId: number): Anchor | null {
     acc && acc.bank_balance !== null && acc.bank_balance_at
       ? { balance: acc.bank_balance, date: acc.bank_balance_at.slice(0, 10), source: acc.synced ? 'sync' : 'csv' }
       : null;
+  // A synced account: the bank's word is the only one.
+  if (bank?.source === 'sync') return bank;
   const manual: Anchor | null = typed ? { balance: typed.balance, date: typed.date, source: 'manual', id: typed.id } : null;
   const last = get<{ closed: string; amount: number }>(
     db,
@@ -81,6 +79,8 @@ export function balanceNow(db: DB, accountId: number, today = todayISO()): Balan
   )!.s;
   const anchor = anchorFor(db, accountId);
   if (!anchor || anchor.date > today) return { balance: appBalance, anchor: null, appBalance };
+  // A synced account shows exactly what the bank says, nothing added and nothing taken away.
+  if (anchor.source === 'sync') return { balance: anchor.balance, anchor, appBalance };
   const since = get<{ s: number }>(
     db,
     `SELECT COALESCE(SUM(t.amount), 0) AS s FROM transactions t WHERE t.account_id = ? AND t.date > ? AND t.date <= ? AND ${NOT_REAL}`,
@@ -88,8 +88,8 @@ export function balanceNow(db: DB, accountId: number, today = todayISO()): Balan
     anchor.date,
     today,
   )!.s;
-  // A bank's balance has only what it has booked. What the app made itself (the other half of a transfer you
-  // marked, something typed in) from just before isn't in it yet. A balance you typed in from the bank's app is.
+  // A file's balance has only what the bank had booked. What the app made itself (the other half of a transfer
+  // you marked, something typed in) from just before isn't in it yet. A balance you typed in from the bank's app is.
   const notBooked =
     anchor.source === 'manual' || anchor.source === 'bill'
       ? 0
