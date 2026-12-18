@@ -300,7 +300,7 @@ function BillEditor({ draft, onClose, onSaved }: { draft: Draft; onClose: () => 
       <div className="row" style={{ alignItems: 'flex-end' }}>
         <label className="field" style={{ flex: 1, minWidth: 140 }}>
           Beløp
-          <MoneyInput value={d.amount} onCommit={(amount) => set({ amount })} />
+          <MoneyInput live value={d.amount} onCommit={(amount) => set({ amount })} />
         </label>
         <label className="field" style={{ flex: 1, minWidth: 140 }}>
           Hvor ofte

@@ -50,8 +50,11 @@ export default function ReviewPage() {
       .then((d) => setCopies(d.groups.filter((g) => g.rows.some((r) => !r.reviewed))))
       .catch(() => setCopies([]));
     const r = await api.get<{ transactions: Transaction[] }>('/transactions?review=1&limit=500');
-    setItems(r.transactions);
-    setStartCount((n) => (n === null ? r.transactions.length : Math.max(n, r.transactions.length)));
+    // A guessed transfer is one question, not two: only the money-out side is shown (answering it settles both).
+    const ids = new Set(r.transactions.map((t) => t.id));
+    const list = r.transactions.filter((t) => !(t.suggested_transfer_id && ids.has(t.suggested_transfer_id) && t.amount > 0));
+    setItems(list);
+    setStartCount((n) => (n === null ? list.length : Math.max(n, list.length)));
   }, []);
   useEffect(() => {
     load();

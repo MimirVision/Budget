@@ -70,7 +70,10 @@ export function Money({ value, sign, className = '' }: { value: number; sign?: b
   return <span className={`num ${value > 0 && sign ? 'amount-in' : ''} ${className}`}>{kr(value, { sign })}</span>;
 }
 
-/** Text input for kroner. Accepts "1 500", "1500,50" and maths like "1200+300". Commits on blur/Enter. */
+/**
+ * Text input for kroner. Accepts "1 500", "1500,50" and maths like "1200+300". Commits on blur/Enter; with `live`
+ * (forms with a Lagre button) also while typing, so the button works without leaving the field first.
+ */
 export function MoneyInput({
   value,
   onCommit,
@@ -79,6 +82,7 @@ export function MoneyInput({
   autoFocus,
   ariaLabel,
   disabled,
+  live,
 }: {
   value: number;
   onCommit: (ore: number) => void;
@@ -87,6 +91,7 @@ export function MoneyInput({
   autoFocus?: boolean;
   ariaLabel?: string;
   disabled?: boolean;
+  live?: boolean;
 }) {
   const [text, setText] = useState(toInput(value));
   const [focused, setFocused] = useState(false);
@@ -121,7 +126,13 @@ export function MoneyInput({
         setFocused(false);
         commit();
       }}
-      onChange={(e) => setText(e.target.value)}
+      onChange={(e) => {
+        setText(e.target.value);
+        if (live) {
+          const parsed = parseMoney(e.target.value);
+          if (parsed !== null && parsed !== value) onCommit(parsed);
+        }
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
         if (e.key === 'Escape') {

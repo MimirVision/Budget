@@ -152,7 +152,14 @@ export function CategoryDetail({
   const [recent, setRecent] = useState<Transaction[] | null>(null);
   const [history, setHistory] = useState<Array<{ month: string; spent: number; assigned: number | null }> | null>(null);
   useEffect(() => {
-    api.get<typeof history>(`/categories/${cat.id}/history?month=${month}&months=6`).then(setHistory).catch(() => setHistory(null));
+    let live = true;
+    api
+      .get<typeof history>(`/categories/${cat.id}/history?month=${month}&months=6`)
+      .then((h) => live && setHistory(h))
+      .catch(() => live && setHistory(null));
+    return () => {
+      live = false;
+    };
   }, [cat.id, month, cat.activity, cat.assigned]);
 
   useEffect(() => {
@@ -445,7 +452,7 @@ export function MoveMoney({
       </div>
       <label className="field">
         Beløp
-        <MoneyInput value={amount} onCommit={setAmount} autoFocus />
+        <MoneyInput live value={amount} onCommit={setAmount} autoFocus />
       </label>
       <label className="field">
         {direction === 'in' ? 'Ta pengene fra' : 'Gi pengene til'}
@@ -507,7 +514,7 @@ export function TargetEditor({ cat, onClose, onSaved }: { cat: CategoryRow; onCl
       </div>
       <label className="field">
         {type === 'monthly' ? 'Beløp hver måned' : type === 'by_date' ? 'Totalt beløp du trenger' : 'Saldo som skal holdes'}
-        <MoneyInput value={amount} onCommit={setAmount} autoFocus />
+        <MoneyInput live value={amount} onCommit={setAmount} autoFocus />
       </label>
       {type === 'by_date' && (
         <label className="field">
@@ -935,7 +942,9 @@ export function WrapUp({ month, startMonth, onChanged }: { month: string; startM
 function CategoryHistory({ rows, current }: { rows: Array<{ month: string; spent: number; assigned: number | null }>; current: string }) {
   const [hover, setHover] = useState<string | null>(null);
   const max = Math.max(1, ...rows.map((r) => Math.max(r.spent, r.assigned ?? 0)));
-  const h = rows.find((r) => r.month === hover) ?? rows.find((r) => r.month === current)!;
+  // Right after switching month the rows can still be the old month's: fall back to the newest instead of failing.
+  const h = rows.find((r) => r.month === hover) ?? rows.find((r) => r.month === current) ?? rows[rows.length - 1];
+  if (!h) return null;
   const avg = Math.round(rows.filter((r) => r.month !== current).reduce((s, r) => s + r.spent, 0) / Math.max(1, rows.length - 1));
   return (
     <div className="cat-history">

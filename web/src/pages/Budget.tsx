@@ -102,6 +102,32 @@ export default function BudgetPage() {
     }
   };
 
+  // Every overspent category back to 0 in one go, from Klar til fordeling (with undo).
+  const coverAll = async () => {
+    if (!budget || readOnly) return;
+    const over = budget.groups.flatMap((g) => g.categories).filter((c) => !c.hidden && c.available < 0);
+    if (!over.length) return;
+    const before = Object.fromEntries(over.map((c) => [c.id, c.assigned]));
+    const after = Object.fromEntries(over.map((c) => [c.id, c.assigned - c.available]));
+    const total = over.reduce((s, c) => s - c.available, 0);
+    try {
+      apply(++seq.current, await api.post<BudgetMonth>(`/budget/${month}/restore`, { assigned: after }));
+      refresh();
+      haptic();
+      toast(`Dekket ${kr(total)} overforbruk i ${over.length} ${over.length === 1 ? 'kategori' : 'kategorier'}`, {
+        action: {
+          label: 'Angre',
+          run: async () => {
+            apply(++seq.current, await api.post<BudgetMonth>(`/budget/${month}/restore`, { assigned: before }));
+            refresh();
+          },
+        },
+      });
+    } catch (e: any) {
+      toast(e.message, { error: true });
+    }
+  };
+
   const auto = async (mode: string, label: string, withExpected = false) => {
     const before = budget;
     const undo = before && {
@@ -229,6 +255,7 @@ export default function BudgetPage() {
       <Payday budget={budget} month={month} onChanged={() => { load(); refresh(); }} />
       {!wide && <Tips month={month} onChanged={() => { load(); refresh(); }} />}
       <Attention budget={budget} />
+      {!readOnly && <CoverOverspent budget={budget} onCover={coverAll} />}
 
       {mobile ? (
         <>
@@ -479,6 +506,30 @@ function MiniRing({ c, pace, tint }: { c: CategoryRow; pace: number; tint: strin
       <Rings size={22} stroke={4} gap={0} rings={[{ value: over ? 1 : u.ratio, color }]} label={`${Math.round(u.ratio * 100)} % brukt`} />
       <span className="num">{over ? 'Over' : `${Math.round(u.ratio * 100)} %`}</span>
     </span>
+  );
+}
+
+/** Overspent categories: one tap covers them all from Klar til fordeling, instead of one at a time. */
+function CoverOverspent({ budget, onCover }: { budget: BudgetMonth; onCover: () => void }) {
+  const over = budget.groups.flatMap((g) => g.categories).filter((c) => !c.hidden && c.available < 0);
+  if (!over.length) return null;
+  const total = over.reduce((s, c) => s - c.available, 0);
+  const short = total > budget.readyToAssign;
+  return (
+    <div className="callout bad small cover-all" style={{ marginBottom: 12 }}>
+      <Icon name="alert" size={18} />
+      <div style={{ flex: 1 }}>
+        <strong>
+          {over.length} {over.length === 1 ? 'kategori er' : 'kategorier er'} overforbrukt
+        </strong>{' '}
+        ({kr(total)}): {over.slice(0, 3).map((c) => c.name).join(', ')}
+        {over.length > 3 ? ` og ${over.length - 3} til` : ''}.{' '}
+        {short ? 'Klar til fordeling dekker ikke alt, så den går i minus til lønna kommer.' : 'Klar til fordeling har nok til å dekke det.'}
+      </div>
+      <button className="btn sm" onClick={onCover}>
+        Dekk alt ({kr(total)})
+      </button>
+    </div>
   );
 }
 

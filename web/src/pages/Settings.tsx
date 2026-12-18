@@ -828,8 +828,9 @@ function FreshStart() {
           <button className={`option ${autoOn ? 'on' : ''}`} onClick={() => setAuto(true)} aria-pressed={autoOn}>
             <strong>Bare de appen er usikker på</strong>
             <span className="small muted">
-              Kjøp fra en mottaker med fast kategori, eller som alltid har fått samme kategori, godkjennes av seg selv. Du ser den første fra en ny mottaker,
-              mulige overføringer, mottakere med flere kategorier og beløp langt over det vanlige.
+              Kjøp fra en mottaker med fast kategori, eller som alltid har fått samme kategori, godkjennes av seg selv, og det samme gjør overføringer
+              appen er sikker på (som å betale kortregningen). Du ser den første fra en ny mottaker, usikre overføringer, mottakere med flere
+              kategorier og beløp langt over det vanlige.
             </span>
           </button>
           <button className={`option ${!autoOn ? 'on' : ''}`} onClick={() => setAuto(false)} aria-pressed={!autoOn}>
@@ -906,7 +907,7 @@ function FreshStart() {
                   </div>
                 </div>
                 <div style={{ width: 150 }}>
-                  <MoneyInput
+                  <MoneyInput live
                     value={value(r)}
                     onCommit={(v) => setEdits((e) => ({ ...e, [r.accountId]: v }))}
                     ariaLabel={`Startsaldo for ${r.name}`}

@@ -171,7 +171,7 @@ export function TransactionEditor({
       <div className="row" style={{ alignItems: 'flex-end' }}>
         <label className="field" style={{ flex: 1, minWidth: 140 }}>
           Beløp
-          <MoneyInput value={amount} onCommit={setAmount} autoFocus={isNew} />
+          <MoneyInput live value={amount} onCommit={setAmount} autoFocus={isNew} />
         </label>
         <label className="field" style={{ flex: 1, minWidth: 140 }}>
           Dato
@@ -249,7 +249,7 @@ export function TransactionEditor({
                 onChange={(id) => setSplits(splits.map((x, j) => (j === i ? { ...x, category_id: id } : x)))}
               />
               <div style={{ width: 130, flex: 'none' }}>
-                <MoneyInput value={s.amount} onCommit={(v) => setSplits(splits.map((x, j) => (j === i ? { ...x, amount: v } : x)))} />
+                <MoneyInput live value={s.amount} onCommit={(v) => setSplits(splits.map((x, j) => (j === i ? { ...x, amount: v } : x)))} />
               </div>
               <button className="icon-btn" aria-label="Fjern del" onClick={() => setSplits(splits.filter((_, j) => j !== i))}>
                 <Icon name="close" size={16} />

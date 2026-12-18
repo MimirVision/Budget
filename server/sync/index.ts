@@ -1,6 +1,6 @@
 import { all, get, getSetting, run, tx, type DB } from '../db.ts';
 import { addFreshStartOpening, followBankAfterFreshStart } from '../freshstart.ts';
-import { autoApprove, ingest, settleWithBank, type IngestResult } from '../ingest.ts';
+import { autoApprove, confirmSureTransfers, ingest, settleWithBank, type IngestResult } from '../ingest.ts';
 import { recordBankBalance } from '../balances.ts';
 import { cleanPayee } from '../payees.ts';
 import { addDays, todayISO } from '../../shared/months.ts';
@@ -193,7 +193,7 @@ export async function syncConnection(
     }
   }
   // Older ones still waiting that the app has become sure about since (e.g. you categorised one from the payee).
-  total.autoApproved += tx(db, () => autoApprove(db));
+  total.autoApproved += tx(db, () => confirmSureTransfers(db) + autoApprove(db));
   if (provider.id === 'sparebank1' && data.refresh_expires_at) {
     run(db, 'UPDATE connections SET expires_at = ? WHERE id = ?', data.refresh_expires_at, connectionId);
   }

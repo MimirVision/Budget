@@ -53,6 +53,19 @@ export interface BudgetMonth {
  * "Start på nytt": when set, the budget begins on this date. Older transactions and assignments stay as history
  * but don't count, and each account starts with an opening balance on the start date (see freshstart.ts).
  */
+/**
+ * What's waiting in Gjennomgå, counted the way it's shown there: a guessed transfer is one question, though both
+ * its halves wait.
+ */
+export function countUnreviewed(db: DB): number {
+  return get<{ n: number }>(
+    db,
+    `SELECT COUNT(*) AS n FROM transactions t WHERE t.reviewed = 0 AND t.date >= ?
+       AND NOT (t.amount > 0 AND EXISTS (SELECT 1 FROM transactions o WHERE o.id = t.suggested_transfer_id AND o.reviewed = 0 AND o.suggested_transfer_id = t.id))`,
+    budgetStart(db),
+  )!.n;
+}
+
 export function budgetStart(db: DB): string {
   return getSetting(db, 'budget_start') ?? '0000-01-01';
 }
@@ -365,7 +378,9 @@ export function getBudget(db: DB, month: string): BudgetMonth {
       row.targetProgress = card.owed > 0 ? Math.max(0, Math.min(1, row.available / card.owed)) : 1;
     }
     totalAssigned += row.assigned;
-    totalActivity += row.activity;
+    // A card purchase moves money from its category into the card's pot: counting the pot's side too would cancel
+    // the purchase out, as if nothing was spent. What's spent is the categories' side.
+    if (!card) totalActivity += row.activity;
     totalAvailable += row.available;
     return row;
   });
@@ -386,7 +401,7 @@ export function getBudget(db: DB, month: string): BudgetMonth {
         AND NOT EXISTS (SELECT 1 FROM splits s WHERE s.transaction_id = t.id)`,
     budgetStart(db),
   )!;
-  const unreviewed = get<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM transactions WHERE reviewed = 0 AND date >= ?', budgetStart(db))!.n;
+  const unreviewed = countUnreviewed(db);
 
   const today = todayISO();
   const cm = currentMonth();

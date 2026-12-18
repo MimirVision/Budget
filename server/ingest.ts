@@ -473,8 +473,11 @@ export function ingest(db: DB, accountId: number, incoming: IncomingTxn[], sourc
       }
     }
 
-    // The ones the app is sure about don't need you: they get their category straight away.
-    if (result.ids.length) result.autoApproved = autoApprove(db, { ids: result.ids, suggester });
+    // The ones the app is sure about don't need you: transfers are linked, and categories given, straight away.
+    if (result.ids.length) {
+      result.autoApproved = confirmSureTransfers(db, result.ids);
+      result.autoApproved += autoApprove(db, { ids: result.ids, suggester });
+    }
   });
   return result;
 }
@@ -665,5 +668,50 @@ export function settleWithBank(db: DB, accountId: number, source: string, today 
       n++;
     }
   });
+  return n;
+}
+
+
+/**
+ * Links the guessed transfers the app is sure about, so they don't wait in Gjennomgå: exactly the opposite amount
+ * within four days, each the other's only guess, and either money going into a credit card (paying it), both texts
+ * saying it's a transfer, or one naming the other account. Limit it to some `ids`. Returns how many pairs.
+ */
+export function confirmSureTransfers(db: DB, ids?: number[]): number {
+  if (!autoApproveOn(db)) return 0;
+  type P = { id: number; account_id: number; amount: number; date: string; text: string; sid: number; s_account: number; s_date: string; s_text: string };
+  const select = `SELECT t.id, t.account_id, t.amount, t.date, t.payee || ' ' || t.raw_description AS text,
+                         o.id AS sid, o.account_id AS s_account, o.date AS s_date, o.payee || ' ' || o.raw_description AS s_text
+                    FROM transactions t JOIN transactions o ON o.id = t.suggested_transfer_id
+                   WHERE t.reviewed = 0 AND t.transfer_id IS NULL AND o.transfer_id IS NULL AND o.suggested_transfer_id = t.id
+                     AND t.amount = -o.amount AND t.not_transfer = 0 AND o.not_transfer = 0 AND t.account_id != o.account_id`;
+  let pairs: P[] = [];
+  if (ids) {
+    for (let i = 0; i < ids.length; i += 90) {
+      const chunk = ids.slice(i, i + 90);
+      pairs.push(...all<P>(db, `${select} AND t.id IN (${chunk.map(() => '?').join(',')})`, ...chunk));
+    }
+  } else pairs = all<P>(db, `${select} ORDER BY t.date DESC LIMIT 300`);
+  if (!pairs.length) return 0;
+  const accounts = new Map(all<{ id: number; name: string; kind: string }>(db, 'SELECT id, name, kind FROM accounts').map((a) => [a.id, a]));
+  const norm = (x: string) => ` ${(x ?? '').toLowerCase().replace(/[^a-zæøå0-9]+/g, ' ').trim()} `;
+  const names = (text: string, accountId: number) => {
+    const n = norm(accounts.get(accountId)?.name ?? '');
+    return n.trim().length >= 3 && norm(text).includes(n);
+  };
+  const done = new Set<number>();
+  let n = 0;
+  for (const p of pairs) {
+    if (done.has(p.id) || done.has(p.sid) || Math.abs(dayDiff(p.date, p.s_date)) > 4) continue;
+    const into = p.amount > 0 ? p.account_id : p.s_account;
+    const cardPayment = accounts.get(into)?.kind === 'credit';
+    const bothSay = TRANSFER_WORDS.test(p.text) && TRANSFER_WORDS.test(p.s_text);
+    const named = names(p.text, p.s_account) || names(p.s_text, p.account_id);
+    if (!cardPayment && !bothSay && !named) continue;
+    linkTransfer(db, p.id, p.sid);
+    run(db, 'UPDATE transactions SET auto_approved = 1 WHERE id IN (?, ?)', p.id, p.sid);
+    done.add(p.id).add(p.sid);
+    n++;
+  }
   return n;
 }
