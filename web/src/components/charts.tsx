@@ -113,8 +113,10 @@ export function useWidth() {
   const ref = useCallback((el: HTMLDivElement | null) => {
     observer.current?.disconnect();
     if (!el) return;
-    setW(el.getBoundingClientRect().width);
-    observer.current = new ResizeObserver(([e]) => setW(e.contentRect.width));
+    // A hidden or still-mounting chart measures 0: keep the last real width instead of drawing with nothing.
+    const take = (width: number) => setW((prev) => (width >= 120 ? width : prev));
+    take(el.getBoundingClientRect().width);
+    observer.current = new ResizeObserver(([e]) => take(e.contentRect.width));
     observer.current.observe(el);
   }, []);
   return [ref, w] as const;

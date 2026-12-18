@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { all, get, getSetting, run, setSetting, tx, type DB } from './db.ts';
-import { autoAssign, budgetStart, overspendMode, getBudget, moveMoney, readyToAssign, setAssigned, type AutoAssignMode } from './budget.ts';
+import { autoAssign, budgetStart, countUnreviewed, overspendMode, getBudget, moveMoney, readyToAssign, setAssigned, type AutoAssignMode } from './budget.ts';
 import { applyFreshStart, followBankBalance, incomeCategory, openingCategory, previewFreshStart, undoFreshStart } from './freshstart.ts';
-import { autoApprove, autoApproveOn, forgetImport, ingest, linkTransfer, rejectTransferSuggestion, ruleMatches, transferToAccount, unlinkTransfer, withImportHashes } from './ingest.ts';
+import { autoApprove, autoApproveOn, confirmSureTransfers, forgetImport, ingest, linkTransfer, rejectTransferSuggestion, ruleMatches, transferToAccount, unlinkTransfer, withImportHashes } from './ingest.ts';
 import { previewCsv, type CsvMapping } from './import/csv.ts';
 import { overview } from './overview.ts';
 import { payday, syncHealth, tips } from './insights.ts';
@@ -207,7 +207,7 @@ export function createApi(db: DB, appConfig: AppConfig = {}) {
     );
     return c.json({
       readyToAssign: readyToAssign(db),
-      unreviewed: get<{ n: number }>(db, 'SELECT COUNT(*) AS n FROM transactions WHERE reviewed = 0 AND date >= ?', budgetStart(db))!.n,
+      unreviewed: countUnreviewed(db),
       budgetStart: getSetting(db, 'budget_start') ?? null,
       overspending: overspendMode(db),
       stale: syncHealth(db),
@@ -552,7 +552,7 @@ export function createApi(db: DB, appConfig: AppConfig = {}) {
   });
 
   /** Clears what the app is sure about out of Gjennomgå (also runs after each sync and import). */
-  api.post('/review/auto', (c) => c.json({ approved: tx(db, () => autoApprove(db)) }));
+  api.post('/review/auto', (c) => c.json({ approved: tx(db, () => confirmSureTransfers(db) + autoApprove(db)) }));
 
   // ---------- Transactions ----------
   api.get('/transactions', (c) => {
@@ -1152,7 +1152,8 @@ export function createApi(db: DB, appConfig: AppConfig = {}) {
     const groupOf = new Map(b.groups.flatMap((g) => g.categories.map((c) => [c.id, g.name] as const)));
     const isSavings = (c: { id: number; target_type: string | null }) =>
       c.target_type === 'balance' || c.target_type === 'by_date' || /spar|buffer/i.test(groupOf.get(c.id) ?? '');
-    const cats = b.groups.flatMap((g) => g.categories).filter((c) => !c.hidden);
+    // A card's Kortregning pot holds the money for its bill: never "left over", never a place to save.
+    const cats = b.groups.flatMap((g) => g.categories).filter((c) => !c.hidden && !c.card);
     // Leftovers are judged on what's still there now, since that's what can be moved.
     const nowById = new Map(now.groups.flatMap((g) => g.categories).map((c) => [c.id, c]));
     return c.json({

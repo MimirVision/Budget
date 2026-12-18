@@ -34,13 +34,14 @@ describe('Overføringer som gikk i ring', () => {
 
   it('remembers "Nei, ikke en overføring" when another of the same amount comes in', () => {
     const { db, andreas, regninger, add, t } = setup();
-    const out = add(andreas, 3, -500000, 'Til Regninger');
-    const inn = add(regninger, 3, 500000, 'Fra Andreas');
+    // Texts that don't say it's a transfer, so it's only a guess (a sure one would be linked straight away).
+    const out = add(andreas, 3, -500000, 'Betaling');
+    const inn = add(regninger, 3, 500000, 'Innskudd');
     expect(t(inn).suggested_transfer_id).toBe(out);
     rejectTransferSuggestion(db, inn);
     expect([t(out).suggested_transfer_id, t(inn).suggested_transfer_id]).toEqual([null, null]);
     // A new 5 000 kr into Regninger a day later: the rejected one is not offered as its other half.
-    const later = add(regninger, 2, 500000, 'Fra Andreas');
+    const later = add(regninger, 2, 500000, 'Innskudd');
     expect(t(later).suggested_transfer_id).toBeNull();
     expect(t(out).suggested_transfer_id).toBeNull();
   });

@@ -48,13 +48,26 @@ describe('Godkjenn automatisk', () => {
     expect(row(add('2026-11-03', -7000, 'Kaffebrenneriet').ids[0]).reviewed).toBe(1);
   });
 
-  it('leaves possible transfers for you', () => {
+  it('links a transfer it is sure of, and leaves one it is not sure of for you', () => {
     const { db, cat, add, row, approve } = setup();
     const sparing = Number(run(db, "INSERT INTO accounts(name, kind, on_budget) VALUES ('Sparekonto', 'savings', 1)").lastInsertRowid);
     approve(add('2026-10-01', -100000, 'Til sparing').ids[0], cat('Buffer'));
+    // Names the other account: a transfer, linked on its own and never given a category.
     add('2026-11-01', 100000, 'Fra brukskonto', sparing);
     const out = add('2026-11-01', -100000, 'Til sparing').ids[0];
-    expect(row(out).reviewed).toBe(0);
+    expect(get<any>(db, 'SELECT reviewed, category_id, transfer_id IS NOT NULL AS linked FROM transactions WHERE id = ?', out)).toEqual({ reviewed: 1, category_id: null, linked: 1 });
+    // Nothing says it's a transfer: the guess waits for you.
+    add('2026-11-10', 30000, 'Vipps', sparing);
+    const maybe = add('2026-11-10', -30000, 'Kiwi').ids[0];
+    expect(row(maybe).reviewed).toBe(0);
+  });
+
+  it('links a card payment on its own, so the card pot stays right', () => {
+    const { db, add } = setup();
+    const card = Number(run(db, "INSERT INTO accounts(name, kind, on_budget) VALUES ('TF Bank Mastercard', 'credit', 1)").lastInsertRowid);
+    add('2026-12-12', -109986, 'Nettgiro til: TF BANK AB');
+    const paid = add('2026-12-13', 109986, 'Innbetaling, takk', card).ids[0];
+    expect(get<any>(db, 'SELECT reviewed, transfer_id IS NOT NULL AS linked FROM transactions WHERE id = ?', paid)).toEqual({ reviewed: 1, linked: 1 });
   });
 
   it('clears the ones waiting from a payee once you have categorised one, and can be turned off', () => {

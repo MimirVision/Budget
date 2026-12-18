@@ -114,6 +114,14 @@ describe('budget', () => {
     expect(readyToAssign(db, '2026-11')).toBe(250_000);
   });
 
+  it('counts a card purchase as spent in the month (the card pot side is only money moving)', () => {
+    const card = Number(run(db, "INSERT INTO accounts(name, kind, on_budget) VALUES ('DNB MC', 'credit', 1)").lastInsertRowid);
+    addTx(card, '2026-10-05', -50_000, 'Dagligvarer', 'Kiwi');
+    const b = getBudget(db, '2026-10');
+    expect(b.activity).toBe(-50_000);
+    expect(b.groups.flatMap((g) => g.categories).find((c) => c.card)?.activity).toBe(50_000);
+  });
+
   it('auto-assign can plan with pay that has not come yet', () => {
     const sb1 = account('SpareBank 1');
     addTx(sb1, '2026-10-01', 100_000, 'Lønn');
@@ -163,8 +171,10 @@ describe('ingest', () => {
     ingest(db, sb1, [{ date: '2026-10-01', amount: -200_000, description: 'Overføring til Revolut', externalId: '1' }], 'sparebank1');
     const r = ingest(db, rev, [{ date: '2026-10-02', amount: 200_000, description: 'Top-Up by *1234', externalId: '2' }], 'enablebanking');
     expect(r.transfers).toBe(1);
+    // Both texts say it's a transfer, and it names the account: linked straight away, nothing to go through.
     const t = get<any>(db, "SELECT * FROM transactions WHERE external_id = '2'");
-    expect(t.suggested_transfer_id).toBeTruthy();
+    expect(t).toMatchObject({ reviewed: 1 });
+    expect(t.transfer_id).toBeTruthy();
   });
 
   it('remembers "not a transfer" and can undo a confirmed transfer', () => {

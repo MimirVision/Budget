@@ -463,7 +463,7 @@ function Answer({ c, onEdit }: { c: Card; onEdit: () => void }) {
       </div>
       {whatIf && (
         <div className="cc-whatif">
-          <MoneyInput value={amount} onCommit={setAmount} placeholder="Beløp" ariaLabel="Beløp vi betaler" autoFocus />
+          <MoneyInput live value={amount} onCommit={setAmount} placeholder="Beløp" ariaLabel="Beløp vi betaler" autoFocus />
           <div className="small">
             {!what ? (
               <span className="muted">Skriv et beløp, så ser du hva det dekker.</span>
@@ -842,7 +842,7 @@ function StatementEditor({ card, tab: startTab, onClose, onSaved }: { card: Card
           </div>
           <label className="field">
             Skyldig nå, slik banken viser det
-            <MoneyInput value={owed} onCommit={setOwed} placeholder="f.eks. 33 890" autoFocus ariaLabel="Skyldig nå" />
+            <MoneyInput live value={owed} onCommit={setOwed} placeholder="f.eks. 33 890" autoFocus ariaLabel="Skyldig nå" />
             <span className="help">Med eller uten minus, det regnes som det dere skylder. Ta med det som ikke er fakturert ennå.</span>
           </label>
           <label className="field" style={{ maxWidth: 220 }}>
@@ -860,7 +860,7 @@ function StatementEditor({ card, tab: startTab, onClose, onSaved }: { card: Card
           </p>
           <label className="field">
             Å betale (hele fakturaen)
-            <MoneyInput value={amount} onCommit={setAmount} placeholder="f.eks. 4 812,50" autoFocus ariaLabel="Å betale" />
+            <MoneyInput live value={amount} onCommit={setAmount} placeholder="f.eks. 4 812,50" autoFocus ariaLabel="Å betale" />
           </label>
           <div className="row" style={{ alignItems: 'flex-end' }}>
             <label className="field" style={{ flex: '1 1 140px' }}>
@@ -874,7 +874,7 @@ function StatementEditor({ card, tab: startTab, onClose, onSaved }: { card: Card
           </div>
           <label className="field">
             Minstebeløp (valgfritt)
-            <MoneyInput value={minimum} onCommit={setMinimum} placeholder="står på fakturaen" />
+            <MoneyInput live value={minimum} onCommit={setMinimum} placeholder="står på fakturaen" />
           </label>
         </>
       )}
@@ -950,7 +950,7 @@ function TermsEditor({ card, onClose, onSaved }: { card: Card; onClose: () => vo
         </label>
         <label className="field" style={{ flex: '1 1 140px' }}>
           Kredittgrense
-          <MoneyInput value={limit} onCommit={setLimit} placeholder="f.eks. 50 000" />
+          <MoneyInput live value={limit} onCommit={setLimit} placeholder="f.eks. 50 000" />
         </label>
       </div>
       <div className="row" style={{ alignItems: 'flex-end' }}>
@@ -1003,7 +1003,7 @@ function TermsEditor({ card, onClose, onSaved }: { card: Card; onClose: () => vo
         </label>
         <label className="field" style={{ flex: '1 1 140px' }}>
           Men minst
-          <MoneyInput value={minKr} onCommit={setMinKr} placeholder="f.eks. 300" />
+          <MoneyInput live value={minKr} onCommit={setMinKr} placeholder="f.eks. 300" />
         </label>
       </div>
     </Modal>

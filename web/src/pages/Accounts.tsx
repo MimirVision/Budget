@@ -638,7 +638,7 @@ function ManualAccount({ forImport, onBack, onCreated }: { forImport: boolean; o
       {!forImport && (
         <label className="field">
           {isDebt ? 'Hvor mye skylder du nå?' : 'Saldo nå'}
-          <MoneyInput value={balance} onCommit={setBalance} />
+          <MoneyInput live value={balance} onCommit={setBalance} />
         </label>
       )}
       <label className="check">
@@ -1189,7 +1189,7 @@ function EditAccount({ account, onClose, onSaved }: { account: Account; onClose:
             Saldoen her er {kr(account.balance)}
             {account.bank_balance !== null ? `, banken sier ${kr(account.bank_balance)}` : ''}. Skriv inn riktig saldo for å legge til en justering.
           </span>
-          <MoneyInput value={reconcile ?? account.bank_balance ?? account.balance} onCommit={setReconcile} />
+          <MoneyInput live value={reconcile ?? account.bank_balance ?? account.balance} onCommit={setReconcile} />
         </label>
       )}
       {(summary?.accounts ?? []).some((x) => x.id !== account.id && !x.closed) && (

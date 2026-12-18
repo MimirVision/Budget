@@ -199,7 +199,7 @@ export function IncomeEditor({ draft, onClose, onSaved }: { draft: IncomeDraft; 
       <div className="row" style={{ alignItems: 'flex-end' }}>
         <label className="field" style={{ flex: '1 1 160px' }}>
           Forventet beløp (etter skatt)
-          <MoneyInput value={d.amount} onCommit={(v) => set({ amount: v })} placeholder="f.eks. 43 500" />
+          <MoneyInput live value={d.amount} onCommit={(v) => set({ amount: v })} placeholder="f.eks. 43 500" />
         </label>
         <label className="field" style={{ flex: '1 1 120px' }}>
           Kommer den
