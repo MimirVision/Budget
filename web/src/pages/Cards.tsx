@@ -10,7 +10,7 @@ import { dayLabel as fullDay, kr } from '../format';
 import { useStore } from '../store';
 import { usePrefs } from '../prefs';
 import { Rings } from '../components/apple';
-import { Icon, Modal, MoneyInput, Skeleton, useToast } from '../components/ui';
+import { Empty, Icon, Modal, MoneyInput, PageSkeleton, useToast } from '../components/ui';
 import { addDays, dayDiff, todayISO } from '../../../shared/months';
 import { payToStayFree, whatIfPay } from '../../../shared/cardplan';
 import { closesAround, dueFor } from '../../../shared/carddates';
@@ -118,7 +118,7 @@ export default function CardsPage() {
     load();
   }, [version]);
 
-  if (!cards) return <Skeleton rows={6} />;
+  if (!cards) return <PageSkeleton title="Kredittkort" />;
   return (
     <div className="cards-page">
       <div className="page-head">
@@ -128,10 +128,9 @@ export default function CardsPage() {
         </div>
       </div>
       {cards.length === 0 ? (
-        <div className="card empty">
-          <div className="emoji">💳</div>
-          Ingen kredittkort ennå. Legg til kortet under <Link to="/accounts">Kontoer</Link> med typen «Kredittkort».
-        </div>
+        <Empty icon="card" title="Ingen kredittkort ennå">
+          Legg til kortet under <Link to="/accounts">Kontoer</Link> med typen «Kredittkort».
+        </Empty>
       ) : (
         <div className="stack" style={{ gap: 18 }}>
           {cards.length > 1 && <Total cards={cards} />}
@@ -200,19 +199,19 @@ function Total({ cards }: { cards: Card[] }) {
     .filter((c) => c.statement.status === 'due')
     .sort((a, b) => a.statement.due.localeCompare(b.statement.due))[0];
   return (
-    <div className="cc-total">
-      <div>
-        <span className="muted small">Totalt skyldig</span>
+    <div className="card stats acc-sum two">
+      <div className="stat-mini">
+        <span>Totalt skyldig</span>
         <strong className="num">{kr(owed)}</strong>
       </div>
       {overdue > 0 ? (
-        <div className="bad-text">
-          <span className="small">Forfalt</span>
+        <div className="stat-mini bad-text">
+          <span>Forfalt</span>
           <strong className="num">{kr(overdue)}</strong>
         </div>
       ) : (
-        <div>
-          <span className="muted small">Neste frist</span>
+        <div className="stat-mini">
+          <span>Neste frist</span>
           <strong className="num">{next ? `${kr(next.statement.left)} · ${dayLabel(next.statement.due)}` : 'Alt betalt ✓'}</strong>
         </div>
       )}

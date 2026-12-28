@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, type Transaction } from '../api';
 import { dayLabel, monthLabel, relativeDay } from '../format';
 import { useStore } from '../store';
 import { useIsMobile } from '../hooks';
-import { CategorySelect, Icon, Money, useToast } from '../components/ui';
+import { CategorySelect, Empty, Icon, Money, Skeleton, useToast } from '../components/ui';
+import { Tile, nameTint } from '../components/apple';
 import { TransactionEditor } from '../components/TransactionEditor';
+import { addMonths, currentMonth } from '../../../shared/months';
 
 const PAGE = 100;
 
@@ -17,6 +19,7 @@ export default function TransactionsPage() {
   const [pending, setPending] = useState<Pending[]>([]);
   const toast = useToast();
   const [rows, setRows] = useState<Transaction[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState(params.get('q') ?? '');
   const [editing, setEditing] = useState<Transaction | 'new' | null>(null);
@@ -56,6 +59,7 @@ export default function TransactionsPage() {
       const r = await api.get<{ transactions: Transaction[]; total: number }>(`/transactions?${qs}`);
       setRows((prev) => (offset ? [...prev, ...r.transactions] : r.transactions));
       setTotal(r.total);
+      setLoaded(true);
       if (!offset) {
         // Reserved purchases only make sense in the plain list, not when filtering by category, month or text.
         setPending(category || month || q || payee || auto ? [] : await api.get<Pending[]>(`/pending${account ? `?account=${account}` : ''}`));
@@ -87,10 +91,14 @@ export default function TransactionsPage() {
     toast('Kategori oppdatert');
   };
 
+  const days = useMemo(() => byDay(rows), [rows]);
+
   if (!summary) return null;
   const acc = summary.accounts.find((a) => String(a.id) === account);
   const cat = summary.categories.find((c) => String(c.id) === category);
   const filtered = !!(account || category || month || q || payee || auto);
+  const months = Array.from({ length: 24 }, (_, i) => addMonths(currentMonth(), -i));
+  if (month && !months.includes(month)) months.push(month);
 
   return (
     <>
@@ -104,7 +112,7 @@ export default function TransactionsPage() {
                 {acc.balance_from_bank && <span className="faint"> · fra banken</span>}
               </>
             ) : (
-              `${total} ${total === 1 ? 'transaksjon' : 'transaksjoner'}`
+              loaded ? `${total} ${total === 1 ? 'transaksjon' : 'transaksjoner'}` : 'Henter…'
             )}
           </div>
         </div>
@@ -140,7 +148,7 @@ export default function TransactionsPage() {
         )}
         {(!mobile || showFilters) && (
         <>
-        <select className="select" style={{ flex: '0 1 200px' }} value={account} onChange={(e) => setFilter('account', e.target.value)}>
+        <select className="select" style={{ flex: mobile ? '1 1 100%' : '0 1 200px' }} value={account} onChange={(e) => setFilter('account', e.target.value)} aria-label="Konto">
           <option value="">Alle kontoer</option>
           {summary.accounts.map((a) => (
             <option key={a.id} value={a.id}>
@@ -148,16 +156,24 @@ export default function TransactionsPage() {
             </option>
           ))}
         </select>
-        <div style={{ flex: '0 1 220px' }}>
+        <div style={{ flex: mobile ? '1 1 100%' : '0 1 220px' }}>
           <CategorySelect
             categories={summary.categories}
             value={category === 'none' ? 'none' : cat?.id ?? null}
             onChange={(id) => setFilter('category', id ? String(id) : '')}
+            label="Kategori"
             placeholder="Alle kategorier"
             extra={<option value="none">Uten kategori</option>}
           />
         </div>
-        <input className="input" type="month" style={{ flex: '0 1 170px' }} value={month} onChange={(e) => setFilter('month', e.target.value)} aria-label="Måned" />
+        <select className="select" style={{ flex: mobile ? '1 1 100%' : '0 1 180px' }} value={month} onChange={(e) => setFilter('month', e.target.value)} aria-label="Måned">
+          <option value="">Alle måneder</option>
+          {months.map((m) => (
+            <option key={m} value={m}>
+              {monthLabel(m)}
+            </option>
+          ))}
+        </select>
         </>
         )}
         {filtered && (
@@ -197,7 +213,6 @@ export default function TransactionsPage() {
         </div>
       )}
       {category === 'none' && <div className="callout info small" style={{ marginBottom: 12 }}>Viser transaksjoner uten kategori.</div>}
-      {month && <div className="small muted" style={{ marginBottom: 8 }}>{monthLabel(month)}</div>}
 
       {!filtered && dupes > 0 && (
         <Link to="/duplicates" className="callout warn small" style={{ marginBottom: 12, textDecoration: 'none', color: 'inherit' }}>
@@ -210,105 +225,117 @@ export default function TransactionsPage() {
       )}
       {!filtered && <RefundList />}
       {pending.length > 0 && <PendingList items={pending} />}
-      {mobile && rows.length > 0 ? (
+      {!loaded ? (
+        <Skeleton rows={8} />
+      ) : rows.length === 0 ? (
+        filtered ? (
+          <Empty icon="search" title="Ingenting passer med filtrene">
+            Prøv et annet søk, eller fjern filtrene for å se alt.
+          </Empty>
+        ) : (
+          <Empty icon="list" title="Ingen transaksjoner ennå">
+            Koble til en bank eller importer en CSV-fil under <Link to="/accounts">Kontoer</Link>.
+          </Empty>
+        )
+      ) : mobile ? (
         <DayList rows={rows} onOpen={open} selecting={selecting} selected={selected} />
       ) : (
-      <div className="card table-wrap">
-        {rows.length === 0 ? (
-          <div className="empty">
-            <div className="emoji">🧾</div>
-            {filtered ? 'Ingenting passer med filtrene.' : 'Ingen transaksjoner ennå. Koble til en bank eller importer en CSV-fil under Kontoer.'}
-          </div>
-        ) : (
+        <div className="card table-wrap">
           <table className="table tx-table">
             <thead>
               <tr>
-                {selecting && (
-                  <th style={{ width: 36 }}>
-                    <input
-                      type="checkbox"
-                      aria-label="Velg alle viste"
-                      checked={selected.length > 0 && rows.every((t) => selected.includes(t.id))}
-                      onChange={(e) => setSelected(e.target.checked ? rows.map((t) => t.id) : [])}
-                    />
-                  </th>
-                )}
-                <th>Dato</th>
-                <th>Mottaker</th>
-                <th className="hide-sm">Konto</th>
-                <th className="hide-sm">Kategori</th>
+                <th>
+                  {selecting ? (
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        checked={selected.length > 0 && rows.every((t) => selected.includes(t.id))}
+                        onChange={(e) => setSelected(e.target.checked ? rows.map((t) => t.id) : [])}
+                      />
+                      Velg alle viste
+                    </label>
+                  ) : (
+                    'Mottaker'
+                  )}
+                </th>
+                <th>Kategori</th>
+                <th>Konto</th>
                 <th className="right">Beløp</th>
               </tr>
             </thead>
-            <tbody>
-              {rows.map((t) => (
-                <tr key={t.id} className={`clickable ${selected.includes(t.id) ? 'selected' : ''}`} onClick={() => open(t)}>
-                  {selecting && (
-                    <td onClick={(e) => e.stopPropagation()}>
-                      <input type="checkbox" aria-label={`Velg ${t.payee}`} checked={selected.includes(t.id)} onChange={() => toggle(t.id)} />
-                    </td>
-                  )}
-                  <td className="num muted" style={{ width: 90 }}>
-                    {dayLabel(t.date)}
-                  </td>
-                  <td style={{ maxWidth: 280 }}>
-                    <div className="ellipsis" style={{ fontWeight: 500 }}>
-                      {t.payee || t.raw_description}
-                      {!t.reviewed && <span className="chip brand" style={{ marginLeft: 6 }}>ny</span>}
-                      {!!t.auto_approved && (
-                        <span className="txn-flags" style={{ marginLeft: 6 }} title="Fikk kategori automatisk">
-                          <Icon name="sparkle" size={13} />
-                        </span>
-                      )}
-                      {!!t.attachment_count && (
-                        <span className="txn-flags" style={{ marginLeft: 6 }} title={`${t.attachment_count} vedlegg`}>
-                          <Icon name="clip" size={14} />
-                        </span>
-                      )}
-                    </div>
-                    <div className="small muted ellipsis show-sm">
-                      {t.transfer_id
-                        ? `Overføring ${t.amount < 0 ? 'til' : 'fra'} ${t.transfer_account_name}`
-                        : t.splits.length
-                          ? `Delt (${t.splits.length})`
-                          : t.category_name ?? (t.suggested_category_name ? `${t.suggested_category_name}?` : 'Uten kategori')}
-                      {' · '}
-                      {t.account_name}
-                    </div>
-                    {t.memo && <div className="small faint ellipsis">{t.memo}</div>}
-                  </td>
-                  <td className="hide-sm muted">{t.account_name}</td>
-                  <td className="hide-sm" onClick={(e) => !selecting && e.stopPropagation()} style={{ minWidth: 170 }}>
-                    {selecting ? (
-                      <span className="muted small">{t.transfer_id ? 'Overføring' : t.category_name ?? 'Uten kategori'}</span>
-                    ) : t.transfer_id ? (
-                      <span className="chip" onClick={() => setEditing(t)} style={{ cursor: 'pointer' }}>
-                        <Icon name="swap" size={12} /> {t.amount < 0 ? 'Til' : 'Fra'} {t.transfer_account_name}
-                      </span>
-                    ) : t.splits.length ? (
-                      <span className="chip" onClick={() => setEditing(t)} style={{ cursor: 'pointer' }}>
-                        <Icon name="split" size={12} /> Delt ({t.splits.length})
-                      </span>
-                    ) : (
-                      <CategorySelect
-                        className="select"
-                        categories={summary.categories}
-                        value={t.category_id}
-                        amount={t.amount}
-                        onChange={(id) => setCategory(t, id)}
-                        placeholder={t.suggested_category_name ? `${t.suggested_category_name}?` : 'Uten kategori'}
-                      />
-                    )}
-                  </td>
-                  <td className="right">
-                    <Money value={t.amount} sign />
-                  </td>
+            {days.map((d) => (
+              <tbody key={d.date}>
+                <tr className="day">
+                  <th colSpan={3} scope="rowgroup">
+                    {relativeDay(d.date)}
+                  </th>
+                  <td className="right">{d.total !== 0 && <Money value={d.total} />}</td>
                 </tr>
-              ))}
-            </tbody>
+                {d.items.map((t) => (
+                  <tr key={t.id} className={`clickable ${selected.includes(t.id) ? 'selected' : ''}`} onClick={() => open(t)}>
+                    <td>
+                      <div className="tx-who">
+                        {selecting ? (
+                          <span className="tx-pick" onClick={(e) => e.stopPropagation()}>
+                            <input type="checkbox" aria-label={`Velg ${t.payee}`} checked={selected.includes(t.id)} onChange={() => toggle(t.id)} />
+                          </span>
+                        ) : (
+                          <TxTile t={t} />
+                        )}
+                        <div style={{ minWidth: 0 }}>
+                          <div className="ellipsis tx-name">
+                            {t.payee || t.raw_description}
+                            {!t.reviewed && <span className="chip brand">ny</span>}
+                            {!!t.auto_approved && (
+                              <span className="txn-flags" title="Fikk kategori automatisk">
+                                <Icon name="sparkle" size={13} />
+                              </span>
+                            )}
+                            {!!t.attachment_count && (
+                              <span className="txn-flags" title={`${t.attachment_count} vedlegg`}>
+                                <Icon name="clip" size={14} />
+                              </span>
+                            )}
+                          </div>
+                          {t.memo && <div className="small muted ellipsis">{t.memo}</div>}
+                        </div>
+                      </div>
+                    </td>
+                    <td className="tx-cat" onClick={(e) => !selecting && !t.transfer_id && !t.splits.length && e.stopPropagation()}>
+                      {t.transfer_id ? (
+                        <span className="tx-kind">
+                          <Icon name="swap" size={14} /> {t.amount < 0 ? 'Til' : 'Fra'} {t.transfer_account_name}
+                        </span>
+                      ) : t.splits.length ? (
+                        <span className="tx-kind">
+                          <Icon name="split" size={14} /> Delt i {t.splits.length}
+                        </span>
+                      ) : selecting ? (
+                        <span className="tx-kind">{t.category_name ?? 'Uten kategori'}</span>
+                      ) : (
+                        <CategorySelect
+                          className={`select quiet ${t.category_id ? '' : 'unset'}`}
+                          categories={summary.categories}
+                          label={`Kategori for ${t.payee || t.raw_description}`}
+                          value={t.category_id}
+                          amount={t.amount}
+                          onChange={(id) => setCategory(t, id)}
+                          placeholder={t.suggested_category_name ? `${t.suggested_category_name}?` : 'Uten kategori'}
+                        />
+                      )}
+                    </td>
+                    <td className="muted tx-acc">
+                      <span className="ellipsis">{t.account_name}</span>
+                    </td>
+                    <td className="right tx-sum">
+                      <Money value={t.amount} sign />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            ))}
           </table>
-        )}
-      </div>
+        </div>
       )}
       {rows.length < total && (
         <div style={{ textAlign: 'center', marginTop: 14 }}>
@@ -355,6 +382,24 @@ export default function TransactionsPage() {
   );
 }
 
+/** The list a day at a time, with what the day came to (moving your own money around doesn't count). */
+function byDay(rows: Transaction[]) {
+  const days: Array<{ date: string; items: Transaction[]; total: number }> = [];
+  for (const t of rows) {
+    let day = days[days.length - 1];
+    if (day?.date !== t.date) days.push((day = { date: t.date, items: [], total: 0 }));
+    day.items.push(t);
+    if (!t.transfer_id) day.total += t.amount;
+  }
+  return days;
+}
+
+/** The merchant's own colour and first letter, so you recognise who it is while scrolling. */
+function TxTile({ t }: { t: Transaction }) {
+  const name = t.payee || t.raw_description || '?';
+  return t.transfer_id ? <Tile color="var(--t-gray)" icon="swap" soft size={34} /> : <Tile color={nameTint(name)} letter={name} size={34} />;
+}
+
 /** Phone list: grouped by day with a daily total, big rows, category under the payee. */
 function DayList({
   rows,
@@ -367,21 +412,15 @@ function DayList({
   selecting: boolean;
   selected: number[];
 }) {
-  const days: Array<{ date: string; items: Transaction[] }> = [];
-  for (const t of rows) {
-    const last = days[days.length - 1];
-    if (last && last.date === t.date) last.items.push(t);
-    else days.push({ date: t.date, items: [t] });
-  }
+  const days = byDay(rows);
   return (
     <div>
       {days.map((d) => {
-        const total = d.items.filter((t) => !t.transfer_id).reduce((s, t) => s + t.amount, 0);
         return (
           <section key={d.date}>
             <div className="day-head">
               <span>{relativeDay(d.date)}</span>
-              {total !== 0 && <Money value={total} />}
+              {d.total !== 0 && <Money value={d.total} />}
             </div>
             <div className="card" style={{ overflow: 'hidden' }}>
               {d.items.map((t) => (
@@ -391,15 +430,13 @@ function DayList({
                   onClick={() => onOpen(t)}
                   aria-pressed={selecting ? selected.includes(t.id) : undefined}
                 >
-                  <span className={`tx-avatar ${selecting && selected.includes(t.id) ? 'checked' : ''}`} aria-hidden="true">
-                    {selecting ? (
-                      selected.includes(t.id) ? <Icon name="check" size={16} /> : ''
-                    ) : t.transfer_id ? (
-                      <Icon name="swap" size={16} />
-                    ) : (
-                      (t.payee || t.raw_description || '?').trim().charAt(0).toUpperCase()
-                    )}
-                  </span>
+                  {selecting ? (
+                    <span className={`tx-avatar ${selected.includes(t.id) ? 'checked' : ''}`} aria-hidden="true">
+                      {selected.includes(t.id) && <Icon name="check" size={16} />}
+                    </span>
+                  ) : (
+                    <TxTile t={t} />
+                  )}
                   <span className="tx-main">
                     <span className="ellipsis" style={{ display: 'block', fontWeight: 600 }}>
                       {t.payee || t.raw_description}

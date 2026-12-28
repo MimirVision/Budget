@@ -249,7 +249,8 @@ export function overview(db: DB, month: string, span: number): Overview {
     const rows = b.groups
       .filter((g) => !g.hidden)
       .flatMap((g) => g.categories)
-      .filter((c) => !c.hidden && (c.assigned > 0 || c.activity < 0))
+      // Not the Kortregning pots: what was bought with the card already counts in its own category.
+      .filter((c) => !c.hidden && !c.card && (c.assigned > 0 || c.activity < 0))
       .map((c) => ({ id: c.id, name: c.name, assigned: c.assigned, spent: Math.max(0, -c.activity) }));
     if (rows.some((r) => r.assigned > 0))
       budget = { assigned: rows.reduce((s, r) => s + r.assigned, 0), spent: rows.reduce((s, r) => s + r.spent, 0), rows };

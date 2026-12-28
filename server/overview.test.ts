@@ -40,6 +40,24 @@ describe('overview', () => {
     expect(overview(db, '2026-10', 3).months.map((m) => m.month)).toEqual(['2026-08', '2026-09', '2026-10']);
   });
 
+  it('leaves the Kortregning pots out of Budsjett mot faktisk, so card purchases are not counted twice', () => {
+    const db = openDb(':memory:');
+    const cat = (n: string) => get<{ id: number }>(db, 'SELECT id FROM categories WHERE name = ?', n)!.id;
+    const bank = Number(run(db, "INSERT INTO accounts(name) VALUES ('SB1')").lastInsertRowid);
+    const card = Number(run(db, "INSERT INTO accounts(name, kind) VALUES ('Mastercard', 'credit')").lastInsertRowid);
+    const tx = (acc: number, date: string, amount: number, c: string | null) =>
+      Number(run(db, 'INSERT INTO transactions(account_id, date, amount, payee, category_id, reviewed) VALUES (?, ?, ?, ?, ?, 1)', acc, date, amount, 'x', c ? cat(c) : null).lastInsertRowid);
+    tx(bank, '2026-10-01', 2_000_000, 'Lønn');
+    tx(card, '2026-09-20', -90_000, 'Dagligvarer'); // last month's purchases, paid now
+    tx(card, '2026-10-05', -40_000, 'Dagligvarer');
+    linkTransfer(db, tx(bank, '2026-10-15', -90_000, null), tx(card, '2026-10-15', 90_000, null));
+    run(db, "INSERT INTO assignments(month, category_id, amount) VALUES ('2026-10', ?, 50000)", cat('Dagligvarer'));
+
+    const { budget } = overview(db, '2026-10', 1);
+    expect(budget).toMatchObject({ assigned: 50_000, spent: 40_000 });
+    expect(budget!.rows.map((r) => r.name)).toEqual(['Dagligvarer']);
+  });
+
   it('keeps showing history from before a fresh start, and says so', () => {
     const db = openDb(':memory:');
     const cat = get<{ id: number }>(db, "SELECT id FROM categories WHERE name = 'Dagligvarer'")!.id;

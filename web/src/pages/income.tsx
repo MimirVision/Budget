@@ -7,6 +7,7 @@ import { Link } from 'react-router-dom';
 import { api, type BudgetMonth, type IncomeOutlook, type IncomeStatus } from '../api';
 import { dayLabel, kr, relativeDay } from '../format';
 import { Icon, Modal, MoneyInput, useToast } from '../components/ui';
+import { Tile } from '../components/apple';
 
 export interface IncomeDraft {
   id?: number;
@@ -123,6 +124,7 @@ export function IncomeList({ outlook, onEdit, onAdd }: { outlook: IncomeOutlook 
             const s = status(i);
             return (
               <button key={i.id} className="list-item bill-row" onClick={() => onEdit({ id: i.id, name: i.name, amount: i.amount, day: i.day, match: i.match })}>
+                <Tile color="var(--t-teal)" icon="cash" soft size={36} />
                 <span className="grow" style={{ minWidth: 0 }}>
                   <span className="ellipsis" style={{ display: 'block', fontWeight: 600 }}>
                     {i.name}

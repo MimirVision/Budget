@@ -52,7 +52,7 @@ export function CashflowCard() {
       <div className="kpis">
         <div>
           <span>Snitt til overs</span>
-          <strong className={net >= 0 ? 'good-text' : 'bad-text'}>{done.length ? kr(Math.round(net / done.length)) : '–'}</strong>
+          <strong className={net >= 0 ? 'good-text' : 'bad-text'}>{done.length ? kr(Math.round(net / done.length), { whole: true }) : '–'}</strong>
           <small>per hele måned</small>
         </div>
         <div>
@@ -63,7 +63,7 @@ export function CashflowCard() {
         <div>
           <span>Beste måned</span>
           <strong>{best ? monthLabel(best.month).split(' ')[0] : '–'}</strong>
-          <small>{best ? `${kr(best.income - best.spending)} til overs` : ''}</small>
+          <small>{best ? `${kr(best.income - best.spending, { whole: true })} til overs` : ''}</small>
         </div>
       </div>
       <CashflowChart rows={shown} />
@@ -127,7 +127,7 @@ export function VsUsualCard({ month, pace, fixedIds }: { month: string; pace: nu
                 </span>
                 <span className={`diverge-val num ${i.diff > 0 ? 'bad-text' : 'good-text'}`}>
                   {i.diff > 0 ? '+' : '−'}
-                  {kr(Math.abs(i.diff))}
+                  {kr(Math.abs(i.diff), { whole: true })}
                 </span>
               </Link>
             );
@@ -323,7 +323,7 @@ export function DonutCard({ groups, title = 'Fordeling' }: { groups: Array<{ id:
             })}
           </g>
           <text x="50%" y="47%" textAnchor="middle" className="donut-total">
-            {kr(total).replace(/,\d+/, '')}
+            {kr(total, { whole: true })}
           </text>
           <text x="50%" y="60%" textAnchor="middle" className="donut-label">
             totalt
@@ -334,8 +334,8 @@ export function DonutCard({ groups, title = 'Fordeling' }: { groups: Array<{ id:
             <div key={p.id ?? 'none'}>
               <span className="swatch" style={{ background: p.id === null ? 'var(--faint)' : groupTint(p.name).color }} />
               <span className="grow ellipsis">{p.name}</span>
-              <span className="num">{kr(p.spent)}</span>
-              <span className="num faint">{Math.round((p.spent / total) * 100)} %</span>
+              <span className="num">{kr(p.spent, { whole: true })}</span>
+              <span className="num faint pct">{Math.round((p.spent / total) * 100)} %</span>
             </div>
           ))}
         </div>

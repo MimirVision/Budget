@@ -32,10 +32,10 @@ export function nameTint(name: string): string {
 }
 
 /**
- * A rounded square with a white symbol or letter on a colour, like the icons in Settings. With an emoji it sits on
- * a soft wash of the colour instead, so the emoji's own colours show.
+ * A rounded square: a white symbol on a colour for a group, a coloured letter on a soft wash of it for one thing in
+ * the group (`soft` does the same for a symbol). An emoji sits on the same wash, so its own colours show.
  */
-export function Tile({ color, icon, letter, emoji, size = 28 }: { color: string; icon?: string; letter?: string; emoji?: string | null; size?: number }) {
+export function Tile({ color, icon, letter, emoji, soft, size = 28 }: { color: string; icon?: string; letter?: string; emoji?: string | null; soft?: boolean; size?: number }) {
   if (emoji)
     return (
       <span className="tile emoji" style={{ '--tile': color, width: size, height: size, fontSize: Math.round(size * 0.6) } as CSSProperties} aria-hidden="true">
@@ -43,7 +43,7 @@ export function Tile({ color, icon, letter, emoji, size = 28 }: { color: string;
       </span>
     );
   return (
-    <span className="tile" style={{ '--tile': color, width: size, height: size } as CSSProperties} aria-hidden="true">
+    <span className={`tile ${icon && !soft ? '' : 'soft'}`} style={{ '--tile': color, width: size, height: size } as CSSProperties} aria-hidden="true">
       {icon ? <Icon name={icon} size={Math.round(size * 0.58)} /> : <span>{(letter ?? '?').trim().charAt(0).toUpperCase()}</span>}
     </span>
   );

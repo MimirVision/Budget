@@ -8,7 +8,8 @@ import { Link } from 'react-router-dom';
 import { api, undoPayeeCategory, type PayeeApplied, type PayeeRow } from '../api';
 import { dayLabel } from '../format';
 import { useStore } from '../store';
-import { CategorySelect, Icon, Modal, Money, Skeleton, haptic, useToast } from '../components/ui';
+import { useIsMobile } from '../hooks';
+import { CategorySelect, Empty, Icon, Modal, Money, Skeleton, haptic, useToast } from '../components/ui';
 import { Tile, nameTint } from '../components/apple';
 
 type Filter = 'all' | 'none' | 'set';
@@ -17,6 +18,7 @@ const STEP = 60;
 export default function PayeesPage() {
   const { summary, version, changed } = useStore();
   const toast = useToast();
+  const mobile = useIsMobile();
   const [rows, setRows] = useState<PayeeRow[] | null>(null);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -112,13 +114,14 @@ export default function PayeesPage() {
       {!rows ? (
         <Skeleton rows={6} />
       ) : visible.length === 0 ? (
-        <div className="card empty">
-          <div className="emoji">🔎</div>
-          {rows.length === 0 ? 'Ingen mottakere ennå. De dukker opp her når transaksjonene kommer inn.' : 'Ingen mottakere passer med søket.'}
-        </div>
+        <Empty icon={rows.length === 0 ? 'receipt' : 'search'} title={rows.length === 0 ? 'Ingen mottakere ennå' : 'Ingen treff'}>
+          {rows.length === 0 ? 'De dukker opp her når transaksjonene kommer inn.' : 'Ingen mottakere passer med søket.'}
+        </Empty>
       ) : (
         <div className="card payee-list rise">
-          {visible.slice(0, shown).map((p) => (
+          {visible.slice(0, shown).map((p) => {
+            const suggest = !p.category_id && !!p.usual_category_id;
+            return (
             <div key={p.payee} className={`payee-row ${busy === p.payee ? 'busy' : ''}`}>
               <Tile color={nameTint(p.payee)} letter={p.payee} size={34} />
               <div className="payee-name">
@@ -137,29 +140,37 @@ export default function PayeesPage() {
                 {p.received > 0 && <Money value={p.received} sign />}
               </div>
               <div className="payee-cat">
+                {suggest && (
+                  <button
+                    className="suggest"
+                    onClick={() => setCategory(p, p.usual_category_id)}
+                    disabled={busy === p.payee}
+                    title={`Bruk ${p.usual_category} på alle kjøp fra ${p.payee}, også nye`}
+                  >
+                    <Icon name="sparkle" size={13} /> <span className="ellipsis">Alltid {p.usual_category}</span>
+                  </button>
+                )}
                 <CategorySelect
+                  className={`select quiet ${p.category_id ? '' : 'unset'}`}
                   categories={summary.categories}
                   value={p.category_id}
                   amount={p.spent >= p.received ? -1 : 1}
-                  placeholder="Ingen fast kategori"
+                  label={`Fast kategori for ${p.payee}`}
+                  placeholder={suggest ? 'Velg annen' : 'Ingen fast kategori'}
                   onChange={(id) => setCategory(p, id)}
                 />
-                {!p.category_id && p.usual_category_id && (
-                  <button className="link-btn small" onClick={() => setCategory(p, p.usual_category_id)} disabled={busy === p.payee}>
-                    Bruk {p.usual_category} for alle
-                  </button>
-                )}
               </div>
               <div className="payee-actions">
-                <Link to={`/transactions?payee=${encodeURIComponent(p.payee)}`} className="btn ghost sm">
-                  Se kjøp
+                <Link to={`/transactions?payee=${encodeURIComponent(p.payee)}`} className={mobile ? 'icon-btn' : 'btn ghost sm'} aria-label={`Se kjøp fra ${p.payee}`}>
+                  {mobile ? <Icon name="list" size={18} /> : 'Se kjøp'}
                 </Link>
                 <button className="icon-btn" onClick={() => setRenaming(p)} aria-label={`Gi ${p.payee} nytt navn`} title="Gi nytt navn eller slå sammen">
                   <Icon name="edit" size={18} />
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
           {visible.length > shown && (
             <button className="btn ghost payee-more" onClick={() => setShown((n) => n + STEP)}>
               Vis flere ({visible.length - shown})

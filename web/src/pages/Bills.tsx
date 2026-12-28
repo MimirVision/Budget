@@ -8,7 +8,8 @@ import { api, type IncomeOutlook } from '../api';
 import { IncomeEditor, IncomeList, newIncome, type IncomeDraft } from './income';
 import { dayLabel, kr, relativeDay } from '../format';
 import { useStore } from '../store';
-import { CategorySelect, Icon, Modal, MoneyInput, Skeleton, haptic, useToast } from '../components/ui';
+import { CategorySelect, Empty, Icon, Modal, MoneyInput, PageSkeleton, haptic, useToast } from '../components/ui';
+import { Tile, groupTint } from '../components/apple';
 import { currentMonth, todayISO } from '../../../shared/months';
 
 interface Bill {
@@ -61,8 +62,12 @@ export default function BillsPage() {
   const [data, setData] = useState<Data | null>(null);
   const [editing, setEditing] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
-  const { refresh, changed } = useStore();
+  const { summary, refresh, changed } = useStore();
   const toast = useToast();
+  /** The bill's own tile: the colour of the group its category is in. */
+  const tile = (name: string, categoryId: number | null) => (
+    <Tile color={groupTint(summary?.categories.find((c) => c.id === categoryId)?.group_name).color} letter={name} size={36} />
+  );
 
   const [incomes, setIncomes] = useState<IncomeOutlook | null>(null);
   const [incomeDraft, setIncomeDraft] = useState<IncomeDraft | null>(null);
@@ -79,7 +84,7 @@ export default function BillsPage() {
     changed();
   };
 
-  if (!data) return <Skeleton rows={6} />;
+  if (!data) return <PageSkeleton title="Faste regninger" />;
   const paid = data.bills.filter((b) => b.paid).length;
 
   const fund = async () => {
@@ -124,20 +129,20 @@ export default function BillsPage() {
       </div>
 
       {data.bills.length > 0 && (
-        <div className="bills-summary">
-          <div className="card ov-tile">
+        <section className="card bills-summary">
+          <div className="ov-tile">
             <span className="muted">Per måned</span>
             <strong>{kr(data.monthlyTotal)}</strong>
             <small className="faint">Årlige regninger er regnet som en tolvdel</small>
           </div>
-          <div className="card ov-tile">
+          <div className="ov-tile">
             <span className="muted">Betalt denne perioden</span>
             <strong>
               {paid} av {data.bills.length}
             </strong>
             <small className="faint">Sjekkes mot transaksjonene</small>
           </div>
-          <div className={`card ov-tile ${data.needed > 0 ? 'need' : 'ok'}`}>
+          <div className={`ov-tile ${data.needed > 0 ? 'need' : 'ok'}`}>
             <span className="muted">Mangler i budsjettet</span>
             <strong>{data.needed > 0 ? kr(data.needed) : 'Alt dekket ✓'}</strong>
             {data.needed > 0 && (
@@ -146,7 +151,7 @@ export default function BillsPage() {
               </button>
             )}
           </div>
-        </div>
+        </section>
       )}
 
       {data.bills.length > 0 && (
@@ -155,6 +160,7 @@ export default function BillsPage() {
             const s = status(b);
             return (
               <button key={b.id} className="list-item bill-row" onClick={() => setEditing(b)}>
+                {tile(b.name, b.category_id)}
                 <span className="grow" style={{ minWidth: 0 }}>
                   <span className="ellipsis" style={{ display: 'block', fontWeight: 600 }}>
                     {b.name}
@@ -192,6 +198,7 @@ export default function BillsPage() {
           <div className="list">
             {data.suggestions.map((s) => (
               <div key={s.name} className="list-item">
+                {tile(s.name, s.category_id)}
                 <div className="grow" style={{ minWidth: 0 }}>
                   <div className="ellipsis" style={{ fontWeight: 600 }}>
                     {s.name}
@@ -211,10 +218,9 @@ export default function BillsPage() {
       )}
 
       {data.bills.length === 0 && data.suggestions.length === 0 && (
-        <div className="card empty">
-          <div className="emoji">🧾</div>
-          Ingen faste regninger ennå. Legg til boliglån, strøm, forsikring og andre regninger med «Ny regning».
-        </div>
+        <Empty icon="calendar" title="Ingen faste regninger ennå">
+          Legg til boliglån, strøm, forsikring og andre regninger med «Ny regning».
+        </Empty>
       )}
 
       <p className="small faint" style={{ marginTop: 16 }}>

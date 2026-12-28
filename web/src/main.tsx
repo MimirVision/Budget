@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import './styles.css';
 import { api, syncMessage } from './api';
+import { kr } from './format';
 import { StoreProvider, useStore } from './store';
 import { AnimatedMoney, Icon, Modal, Money, ToastProvider, haptic, useToast } from './components/ui';
 import { PrefsProvider, usePrefs } from './prefs';
@@ -36,7 +37,7 @@ const SECONDARY = [
   { to: '/transactions', label: 'Transaksjoner', icon: 'list' },
   { to: '/payees', label: 'Mottakere', icon: 'receipt' },
   { to: '/bills', label: 'Faste regninger', icon: 'calendar' },
-  { to: '/cards', label: 'Kredittkort', icon: 'wallet' },
+  { to: '/cards', label: 'Kredittkort', icon: 'card' },
   { to: '/accounts', label: 'Kontoer', icon: 'bank' },
 ];
 
@@ -75,6 +76,7 @@ function Layout() {
     <div className="app">
       {!mobile && (
         <aside className="sidebar">
+          <div className="side-scroll">
           <div className="brand">
             <img src="/icon.svg" alt="" /> Budsjett
           </div>
@@ -83,9 +85,10 @@ function Layout() {
             <span className="spacer">Søk</span>
             <kbd>{navigator.platform.startsWith('Mac') ? '⌘' : 'Ctrl'} K</kbd>
           </button>
-          <button className="btn ghost side-add" onClick={() => setAdding(true)}>
+          <button className="btn side-add" onClick={() => setAdding(true)}>
             <Icon name="plus" size={16} /> Legg til manuelt
           </button>
+          <nav className="side-nav" aria-label="Hovedmeny">
           {PRIMARY.map((n) => (
             <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav-link primary-link ${isActive ? 'active' : ''}`}>
               <Icon name={n.icon} className="nav-icon" />
@@ -103,6 +106,7 @@ function Layout() {
               {n.to === '/review' && badge}
             </NavLink>
           ))}
+          </nav>
           {summary && (
             <NavLink to="/" className={`side-rta ${rta > 0 ? 'positive' : rta < 0 ? 'negative' : ''}`}>
               <span className="small">Klar til fordeling</span>
@@ -114,20 +118,24 @@ function Layout() {
               <div className="side-section">{g.label}</div>
               {g.items.map((a) => (
                 <NavLink key={a.id} to={`/transactions?account=${a.id}`} className="side-account">
-                  <span>{a.name}</span>
-                  <Money value={a.balance} className={a.balance < 0 ? 'faint' : ''} />
+                  <span title={a.name}>{a.name}</span>
+                  {/* Whole kroner here: the exact amount is on the account itself, and the name gets the room. */}
+                  <span className={`num ${a.balance < 0 ? 'faint' : ''}`}>{kr(a.balance, { whole: true })}</span>
                 </NavLink>
               ))}
             </div>
           ))}
-          <div className="spacer" />
-          <InstallButton always />
+          </div>
+          <div className="side-foot">
+          <InstallButton always className="side-install" />
+          <SyncNow line />
           <div className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
             <NavLink to="/settings" className={({ isActive }) => `nav-link spacer ${isActive ? 'active' : ''}`}>
               <Icon name="settings" className="nav-icon" />
               Innstillinger
             </NavLink>
             <ThemeToggle />
+          </div>
           </div>
         </aside>
       )}
@@ -194,7 +202,7 @@ function Layout() {
               Faste regninger
             </Link>
             <Link to="/cards" className="more-tile">
-              <Icon name="wallet" size={24} />
+              <Icon name="card" size={24} />
               Kredittkort
             </Link>
             <Link to="/payees" className="more-tile">
@@ -258,8 +266,7 @@ function Login({ onDone }: { onDone: () => void }) {
   return (
     <div className="login">
       <form
-        className="card card-pad stack"
-        style={{ width: 'min(360px, 100%)' }}
+        className="card login-card"
         onSubmit={async (e) => {
           e.preventDefault();
           try {
@@ -270,11 +277,13 @@ function Login({ onDone }: { onDone: () => void }) {
           }
         }}
       >
-        <div className="brand" style={{ padding: 0 }}>
-          <img src="/icon.svg" alt="" /> Budsjett
+        <div className="login-head">
+          <img src="/icon.svg" alt="" />
+          <h1>Budsjett</h1>
+          <p>Logg inn for å se husstandens økonomi.</p>
         </div>
         <label className="field">
-          Passord for husstanden
+          Passord
           <input className="input" type="password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
         </label>
         {error && <div className="callout bad small">{error}</div>}

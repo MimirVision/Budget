@@ -11,9 +11,9 @@ import { useStore } from '../store';
 import { usePrefs } from '../prefs';
 import { Rings, Tile, groupTint } from '../components/apple';
 import { useIsMobile, useIsWide, useStoredState } from '../hooks';
-import { AnimatedMoney, Icon, Modal, MoneyInput, Skeleton, haptic, useToast } from '../components/ui';
+import { AnimatedMoney, Empty, Icon, Modal, MoneyInput, Skeleton, haptic, useToast } from '../components/ui';
 import { addMonths, currentMonth } from '../../../shared/months';
-import { Attention, AutoAssignMenu, CardBills, Payday, Tips, WrapUp, CategoryDetail, Pill, Upcoming, UsageBar, Welcome, subtitle, usage } from './budgetParts';
+import { Attention, AutoAssignMenu, CardBills, Notice, Notices, Payday, Tips, ToReview, WrapUp, CategoryDetail, Pill, Upcoming, UsageBar, Welcome, subtitle, usage } from './budgetParts';
 
 type Filter = 'all' | 'needs' | 'over' | 'money';
 const FILTERS: Array<{ id: Filter; label: string; test: (c: CategoryRow) => boolean }> = [
@@ -33,11 +33,12 @@ export default function BudgetPage() {
   const [showHidden, setShowHidden] = useState(false);
   const [collapsed, setCollapsed] = useStoredState<number[]>('budget.collapsed', []);
   const [autoOpen, setAutoOpen] = useState(false);
+  const [hint, setHint] = useStoredState('budget.hint', true);
   const [incomeDraft, setIncomeDraft] = useState<IncomeDraft | null>(null);
   const [recurring, setRecurring] = useState<Recurring[]>([]);
   const { summary, refresh, version } = useStore();
   const mobile = useIsMobile();
-  // On a wide screen the month's wrap-up and tips sit in the side column instead of across the whole page.
+  // A wide screen has room for more columns in the table.
   const wide = useIsWide() && !mobile;
   // Which columns the budget table shows. Saved per device; until chosen, wide screens also show last month and the
   // 3-month average.
@@ -168,16 +169,6 @@ export default function BudgetPage() {
   const all = useMemo(() => budget?.groups.flatMap((g) => g.categories) ?? [], [budget]);
   const current = all.find((c) => c.id === selected) ?? null;
 
-  if (!budget || !summary) return <Skeleton rows={8} />;
-  const hasAccounts = summary.accounts.length > 0;
-  const visible = (c: CategoryRow) => (showHidden || !c.hidden) && FILTERS.find((f) => f.id === filter)!.test(c);
-  const counts = Object.fromEntries(FILTERS.map((f) => [f.id, all.filter((c) => !c.hidden && f.test(c)).length])) as Record<Filter, number>;
-  const groups = budget.groups
-    .filter((g) => showHidden || !g.hidden)
-    .map((g) => ({ ...g, shown: g.categories.filter(visible) }))
-    .filter((g) => filter === 'all' || g.shown.length > 0);
-  const toggleGroup = (id: number) => setCollapsed((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
-
   const header = (
     <div className="page-head">
       <div className="month-nav">
@@ -204,6 +195,23 @@ export default function BudgetPage() {
       )}
     </div>
   );
+
+  if (!budget || !summary)
+    return (
+      <>
+        {header}
+        <div className="skeleton skeleton-hero" />
+        <Skeleton rows={7} />
+      </>
+    );
+  const hasAccounts = summary.accounts.length > 0;
+  const visible = (c: CategoryRow) => (showHidden || !c.hidden) && FILTERS.find((f) => f.id === filter)!.test(c);
+  const counts = Object.fromEntries(FILTERS.map((f) => [f.id, all.filter((c) => !c.hidden && f.test(c)).length])) as Record<Filter, number>;
+  const groups = budget.groups
+    .filter((g) => showHidden || !g.hidden)
+    .map((g) => ({ ...g, shown: g.categories.filter(visible) }))
+    .filter((g) => filter === 'all' || g.shown.length > 0);
+  const toggleGroup = (id: number) => setCollapsed((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
 
   const filters = (
     <div className="chips filters" role="tablist" aria-label="Filter">
@@ -248,14 +256,20 @@ export default function BudgetPage() {
           </button>
         </div>
       )}
-      {/* The one number that matters first, with the month's totals; notices and tips after them. */}
-      <Hero budget={budget} onAuto={() => setAutoOpen(true)} />
-      <Stats budget={budget} />
-      {!wide && <WrapUp month={month} startMonth={startMonth} onChanged={() => { load(); refresh(); }} />}
-      <Payday budget={budget} month={month} onChanged={() => { load(); refresh(); }} />
-      {!wide && <Tips month={month} onChanged={() => { load(); refresh(); }} />}
-      <Attention budget={budget} />
-      {!readOnly && <CoverOverspent budget={budget} onCover={coverAll} />}
+      {/* The one number that matters first, with the month's totals under it. Everything the app wants to tell you is
+          one compact list after that, so the budget itself starts on the first screen. */}
+      <section className="card summary">
+        <Hero budget={budget} onAuto={() => setAutoOpen(true)} />
+        <Stats budget={budget} />
+      </section>
+      <Notices limit={2}>
+        <Attention />
+        {!readOnly && <CoverOverspent budget={budget} onCover={coverAll} />}
+        <ToReview count={budget.unreviewed} />
+        <Payday budget={budget} month={month} onChanged={() => { load(); refresh(); }} />
+        <Tips month={month} onChanged={() => { load(); refresh(); }} />
+        <WrapUp month={month} startMonth={startMonth} onChanged={() => { load(); refresh(); }} />
+      </Notices>
 
       {mobile ? (
         <>
@@ -282,7 +296,7 @@ export default function BudgetPage() {
                       const sub = subtitle(c, budget.pace);
                       return (
                         <button key={c.id} className="m-cat" onClick={() => setSelected(c.id)} style={{ opacity: c.hidden ? 0.5 : 1 }}>
-                          {prefs.catIcons && <Tile color={groupTint(g.name).color} letter={c.name} emoji={c.icon} size={30} />}
+                          {prefs.catIcons && <Tile color={groupTint(g.name).color} letter={c.name} emoji={c.icon} icon={c.card ? 'card' : undefined} soft size={32} />}
                           <div className="m-cat-main">
                             <span className="m-cat-name">{c.name}</span>
                             {sub && <span className={`m-cat-sub ${sub.tone ?? ''}`}>{sub.text}</span>}
@@ -296,7 +310,7 @@ export default function BudgetPage() {
                 </section>
               );
             })}
-            {groups.length === 0 && <div className="empty small">Ingen kategorier her. 🎉</div>}
+            {groups.length === 0 && <Empty icon="check" className="small">Ingen kategorier her.</Empty>}
             <CardBills budget={budget} onCover={(c) => assign(c.id, c.assigned + c.needed)} />
             <Upcoming items={recurring} />
           </div>
@@ -365,7 +379,7 @@ export default function BudgetPage() {
                   })}
                 </tbody>
               </table>
-              {groups.length === 0 && <div className="empty small">Ingen kategorier her. 🎉</div>}
+              {groups.length === 0 && <Empty icon="check" className="small">Ingen kategorier her.</Empty>}
             </div>
           </div>
           <div className="stack panel">
@@ -381,15 +395,17 @@ export default function BudgetPage() {
               </div>
             ) : (
               <>
-                <div className="card card-pad tip">
-                  <span aria-hidden="true">💡</span>
-                  <div className="small">
-                    <strong>Tips:</strong> klikk på en kategori for å fordele med ett klikk, flytte penger eller se siste kjøp. Skriv regnestykker
-                    rett i Fordelt, som <code>1500+300</code>.
+                {hint && (
+                  <div className="card hint small">
+                    <div>
+                      Klikk på en kategori for å flytte penger eller se siste kjøp. Skriv gjerne regnestykker rett i Fordelt, som{' '}
+                      <code>1500+300</code>.
+                    </div>
+                    <button className="icon-btn" onClick={() => setHint(false)} aria-label="Skjul tipset" title="Skjul">
+                      <Icon name="close" size={15} />
+                    </button>
                   </div>
-                </div>
-                {wide && <WrapUp month={month} startMonth={startMonth} onChanged={() => { load(); refresh(); }} />}
-                {wide && <Tips month={month} onChanged={() => { load(); refresh(); }} />}
+                )}
                 <PayCard budget={budget} onEdit={setIncomeDraft} onAdd={() => setIncomeDraft(newIncome())} />
                 <CardBills budget={budget} onCover={(c) => assign(c.id, c.assigned + c.needed)} />
                 <Upcoming items={recurring} />
@@ -431,9 +447,10 @@ function Hero({ budget, onAuto }: { budget: BudgetMonth; onAuto: () => void }) {
   return (
     <div className={`hero ${state}`}>
       {prefs.budgetRings && (
+        <span className="hero-rings" title={`Ytre ring: ${Math.round(share * 100)} % av det fordelte er brukt. Indre ring: ${pace > 0 ? `dag ${Math.max(1, Math.round(pace * daysIn(budget.month)))} av ${daysIn(budget.month)}` : 'måneden har ikke startet'}.`}>
         <Rings
-          size={92}
-          stroke={10}
+          size={84}
+          stroke={7}
           gap={3}
           label={`${Math.round(share * 100)} % av det som er fordelt er brukt, ${Math.round(pace * 100)} % av måneden er gått`}
           rings={[
@@ -441,9 +458,10 @@ function Hero({ budget, onAuto }: { budget: BudgetMonth; onAuto: () => void }) {
             { value: pace, color: 'rgb(255 255 255 / 0.62)', track: 'rgb(255 255 255 / 0.14)' },
           ]}
         >
-          <strong className="num">{Math.round(share * 100)}%</strong>
+          <strong className={`num ${share >= 0.995 ? 'long' : ''}`}>{Math.min(999, Math.round(share * 100))}%</strong>
           <span>brukt</span>
         </Rings>
+        </span>
       )}
       <div className="hero-main">
         <div className="hero-label">
@@ -471,12 +489,6 @@ function Hero({ budget, onAuto }: { budget: BudgetMonth; onAuto: () => void }) {
           {!planned && rta < 0 && pending === 0 && 'Ta tilbake penger fra en kategori til dette blir 0.'}
           {!planned && rta === 0 && pending === 0 && 'Bra jobbet! Neste lønn dukker opp her.'}
           {(budget.assignedLater ?? 0) > 0 && ` ${kr(budget.assignedLater!)} er fordelt i kommende måneder og regnes der.`}
-          {prefs.budgetRings && (
-            <span className="hero-rings-key">
-              {' '}
-              Ytre ring: brukt av fordelt. Indre: {pace > 0 ? `dag ${Math.max(1, Math.round(pace * daysIn(budget.month)))} av ${daysIn(budget.month)}` : 'måneden har ikke startet'}.
-            </span>
-          )}
         </div>
       </div>
       {rta > 0 && !planned && (
@@ -504,7 +516,7 @@ function MiniRing({ c, pace, tint }: { c: CategoryRow; pace: number; tint: strin
   return (
     <span className={`mini-ring ${over ? 'bad' : u.fast ? 'warn' : ''}`} title={`${Math.round(u.ratio * 100)} % brukt${u.fast ? ', raskere enn kalenderen' : ''}`}>
       <Rings size={22} stroke={4} gap={0} rings={[{ value: over ? 1 : u.ratio, color }]} label={`${Math.round(u.ratio * 100)} % brukt`} />
-      <span className="num">{over ? 'Over' : `${Math.round(u.ratio * 100)} %`}</span>
+      <span className="num mini-ring-pct">{over ? 'Over' : `${Math.round(u.ratio * 100)} %`}</span>
     </span>
   );
 }
@@ -516,20 +528,20 @@ function CoverOverspent({ budget, onCover }: { budget: BudgetMonth; onCover: () 
   const total = over.reduce((s, c) => s - c.available, 0);
   const short = total > budget.readyToAssign;
   return (
-    <div className="callout bad small cover-all" style={{ marginBottom: 12 }}>
-      <Icon name="alert" size={18} />
-      <div style={{ flex: 1 }}>
-        <strong>
-          {over.length} {over.length === 1 ? 'kategori er' : 'kategorier er'} overforbrukt
-        </strong>{' '}
-        ({kr(total)}): {over.slice(0, 3).map((c) => c.name).join(', ')}
-        {over.length > 3 ? ` og ${over.length - 3} til` : ''}.{' '}
-        {short ? 'Klar til fordeling dekker ikke alt, så den går i minus til lønna kommer.' : 'Klar til fordeling har nok til å dekke det.'}
-      </div>
-      <button className="btn sm" onClick={onCover}>
-        Dekk alt ({kr(total)})
-      </button>
-    </div>
+    <Notice
+      icon="alert"
+      tone="bad"
+      title={`${over.length} ${over.length === 1 ? 'kategori er' : 'kategorier er'} overforbrukt med ${kr(total)}`}
+      action={
+        <button className="btn sm" onClick={onCover}>
+          Dekk alt
+        </button>
+      }
+    >
+      {over.slice(0, 3).map((c) => c.name).join(', ')}
+      {over.length > 3 ? ` og ${over.length - 3} til` : ''}.{' '}
+      {short ? 'Klar til fordeling dekker ikke alt, så den går i minus til lønna kommer.' : 'Klar til fordeling har nok til å dekke det.'}
+    </Notice>
   );
 }
 
@@ -541,7 +553,7 @@ function Stats({ budget }: { budget: BudgetMonth }) {
     { label: 'Tilgjengelig', value: budget.available },
   ];
   return (
-    <div className="stats rise">
+    <div className="stats">
       {items.map((i) => (
         <div key={i.label} className="stat-mini">
           <span>{i.label}</span>
@@ -711,7 +723,7 @@ function CategoryLine({
     <tr className={`cat ${selected ? 'selected' : ''}`} onClick={onSelect}>
       <td>
         <div className="cat-cell" style={{ opacity: c.hidden ? 0.5 : 1 }}>
-          {icons && <Tile color={tint} letter={c.name} emoji={c.icon} size={26} />}
+          {icons && <Tile color={tint} letter={c.name} emoji={c.icon} icon={c.card ? 'card' : undefined} soft size={28} />}
           <div className="grow" style={{ minWidth: 0 }}>
             <div className="cat-name">{c.name}</div>
             {sub && <div className={`cat-sub ${sub.tone ?? ''}`}>{sub.text}</div>}

@@ -1,5 +1,5 @@
 /** Building blocks of the Budsjett tab, shared by the desktop and phone layouts. */
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, type BudgetMonth, type CategoryRow, type Recurring, type Transaction } from '../api';
 import { dayLabel, kr, monthLabel, relativeDay } from '../format';
@@ -44,11 +44,16 @@ export function subtitle(c: CategoryRow, pace: number): { text: string; tone?: '
   if (c.card) {
     if (c.card.owed <= 0) return { text: 'Kortet er nedbetalt', tone: 'good' };
     const due = c.card.dueDay ? ` · forfaller ${c.card.dueDay}.` : '';
+    const owed = kr(c.card.owed, { whole: true });
     return c.needed > 0
-      ? { text: `Skylder ${kr(c.card.owed)} · mangler ${kr(c.needed)}${due}`, tone: 'warn' }
-      : { text: `Skylder ${kr(c.card.owed)} · dekket ✓${due}`, tone: 'good' };
+      ? { text: `Skylder ${owed} · mangler ${kr(c.needed, { whole: true })}${due}`, tone: 'warn' }
+      : { text: `Skylder ${owed} · dekket ✓${due}`, tone: 'good' };
   }
-  if (c.available < 0) return { text: `Overforbruk ${kr(-c.available)}`, tone: 'bad' };
+  if (c.available < 0) {
+    // The pill beside it already says how much too much; this says how that came about.
+    const u = usage(c, pace);
+    return { text: u.spent > 0 ? `Brukt ${kr(u.spent, { whole: true }).replace(/\s*kr$/, '')} av ${kr(Math.max(0, u.funds), { whole: true })}` : 'Mangler dekning', tone: 'bad' };
+  }
   const t = targetText(c);
   if (t) return t;
   if (usage(c, pace).fast) return { text: 'Brukes raskere enn vanlig', tone: 'warn' };
@@ -627,85 +632,184 @@ export function Upcoming({ items }: { items: Recurring[] }) {
   );
 }
 
-export function Attention({ budget }: { budget: BudgetMonth }) {
+type NoticeTone = 'bad' | 'warn' | 'good' | 'info' | 'brand';
+
+/** One line in the list of things to know or do: what it is, and the one button that deals with it. */
+export function Notice({
+  icon,
+  tone = 'info',
+  title,
+  children,
+  action,
+  onOpen,
+  onDismiss,
+}: {
+  icon: string;
+  tone?: NoticeTone;
+  title: ReactNode;
+  children?: ReactNode;
+  action?: ReactNode;
+  /** The whole line opens something (then it gets a chevron instead of a button). */
+  onOpen?: () => void;
+  onDismiss?: () => void;
+}) {
+  const body = (
+    <>
+      <span className="notice-icon" aria-hidden="true">
+        <Icon name={icon} size={17} />
+      </span>
+      <span className="notice-main">
+        <strong>{title}</strong>
+        {children && <span className="notice-text">{children}</span>}
+      </span>
+    </>
+  );
+  return (
+    <div className={`notice tone-${tone}`}>
+      {onOpen ? (
+        <button className="notice-open" onClick={onOpen}>
+          {body}
+          <Icon name="right" size={16} className="notice-chev" />
+        </button>
+      ) : (
+        body
+      )}
+      {action && <span className="notice-action">{action}</span>}
+      {onDismiss && (
+        <button className="icon-btn notice-close" onClick={onDismiss} aria-label="Skjul" title="Skjul">
+          <Icon name="close" size={15} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Everything the app wants to say about the month, as one compact list above the budget: most urgent first, the
+ * rest behind "Vis flere", so the budget itself is always the first thing you see. The children draw their own
+ * lines (or nothing), so the list counts what's actually there.
+ */
+export function Notices({ limit, children }: { limit: number; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [count, setCount] = useState(0);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => setCount(el.querySelectorAll(':scope > .notice').length);
+    update();
+    const watch = new MutationObserver(update);
+    watch.observe(el, { childList: true });
+    return () => watch.disconnect();
+  }, []);
+  const more = count - limit;
+  return (
+    <section className={`card notices ${open || more <= 0 ? '' : `limit-${limit}`}`} hidden={count === 0} aria-label="Å følge med på">
+      <div ref={ref}>{children}</div>
+      {more > 0 && (
+        <button className="notices-more" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+          {open ? 'Vis færre' : `Vis ${more} til`}
+          <Icon name={open ? 'up' : 'down'} size={14} />
+        </button>
+      )}
+    </section>
+  );
+}
+
+const go = (to: string, label: string, primary = false) => (
+  <Link to={to} className={`btn sm ${primary ? 'primary' : ''}`}>
+    {label}
+  </Link>
+);
+
+/** New transactions waiting in Gjennomgå. */
+export function ToReview({ count }: { count: number }) {
+  if (!count) return null;
+  return (
+    <Notice icon="inbox" tone="brand" title={`${count} ${count === 1 ? 'ny transaksjon' : 'nye transaksjoner'} å gå gjennom`} action={go('/review', 'Gå gjennom')}>
+      Det tar bare et minutt.
+    </Notice>
+  );
+}
+
+/** Bank connections, card bills and late refunds that need you. */
+export function Attention() {
   const { summary } = useStore();
-  const items: Array<{ tone: string; text: ReactNode }> = [];
+  const items: Array<{ key: string; tone: NoticeTone; icon: string; title: ReactNode; text?: ReactNode; action: ReactNode }> = [];
   for (const c of summary?.attention ?? []) {
+    const key = `conn-${c.id}`;
     if (c.status === 'expired')
-      items.push({ tone: 'bad', text: <>Koblingen til {c.name} har utløpt. <Link to="/accounts">Koble til på nytt med BankID</Link> for å fortsette synkroniseringen.</> });
-    else if (c.status === 'error') items.push({ tone: 'warn', text: <>Synkronisering av {c.name} feilet: {c.last_error}. <Link to="/accounts">Sjekk den</Link></> });
-    else if (c.status === 'linking') items.push({ tone: 'info', text: <>Fullfør oppsettet av {c.name}: <Link to={`/accounts?link=${c.id}`}>velg hvilke kontoer som skal synkroniseres</Link>.</> });
+      items.push({ key, tone: 'bad', icon: 'link', title: `Koblingen til ${c.name} har utløpt`, text: 'Koble til på nytt med BankID for å fortsette synkroniseringen.', action: go('/accounts', 'Koble til', true) });
+    else if (c.status === 'error') items.push({ key, tone: 'warn', icon: 'sync', title: `Synkronisering av ${c.name} feilet`, text: c.last_error, action: go('/accounts', 'Sjekk') });
+    else if (c.status === 'linking')
+      items.push({ key, tone: 'info', icon: 'link', title: `Fullfør oppsettet av ${c.name}`, text: 'Velg hvilke kontoer som skal synkroniseres.', action: go(`/accounts?link=${c.id}`, 'Velg kontoer', true) });
     else if (c.expires_at)
-      items.push({ tone: 'warn', text: <>Koblingen til {c.name} utløper {relativeDay(c.expires_at.slice(0, 10)).toLowerCase()}. <Link to="/accounts">Forny den</Link> så synkroniseringen ikke stopper.</> });
+      items.push({
+        key,
+        tone: 'warn',
+        icon: 'link',
+        title: `Koblingen til ${c.name} utløper ${relativeDay(c.expires_at.slice(0, 10)).toLowerCase()}`,
+        text: 'Forny den, så synkroniseringen ikke stopper.',
+        action: go('/accounts', 'Forny'),
+      });
   }
   for (const c of summary?.cardAlerts ?? [])
     items.push(
       c.status === 'overdue'
         ? {
+            key: `card-${c.name}`,
             tone: 'bad',
-            text: (
-              <>
-                {c.name}: {kr(c.left)} av regningen er ikke betalt (forfalt {dayLabel(c.due)}). Det påløper renter
-                {c.interestPerMonth ? `, ca. ${kr(c.interestPerMonth)} i måneden` : ''}. <Link to="/cards">Se kortet</Link>
-              </>
-            ),
+            icon: 'card',
+            title: `${c.name}: ${kr(c.left)} er ikke betalt`,
+            text: `Forfalt ${dayLabel(c.due)}. Det påløper renter${c.interestPerMonth ? `, ca. ${kr(c.interestPerMonth)} i måneden` : ''}.`,
+            action: go('/cards', 'Se kortet'),
           }
         : {
+            key: `card-${c.name}`,
             tone: 'warn',
-            text: (
-              <>
-                {c.name}-regningen på {kr(c.left)} forfaller {c.days === 0 ? 'i dag' : c.days === 1 ? 'i morgen' : `om ${c.days} dager`}
-                {c.pot !== null ? (c.pot >= c.left ? '. Pengene er satt av ✓' : `. Satt av: ${kr(Math.max(0, c.pot))}`) : ''}.{' '}
-                <Link to="/cards">Se kortet</Link>
-              </>
-            ),
+            icon: 'card',
+            title: `${c.name}-regningen forfaller ${c.days === 0 ? 'i dag' : c.days === 1 ? 'i morgen' : `om ${c.days} dager`}`,
+            text: `${kr(c.left)}${c.pot !== null ? (c.pot >= c.left ? '. Pengene er satt av ✓' : `. Satt av: ${kr(Math.max(0, c.pot))}`) : ''}`,
+            action: go('/cards', 'Se kortet'),
           },
     );
-  for (const r of summary?.lateRefunds ?? [])
+  for (const [i, r] of (summary?.lateRefunds ?? []).entries())
     items.push({
+      key: `refund-${i}`,
       tone: 'warn',
-      text: (
-        <>
-          {r.payee} har ikke betalt tilbake {kr(r.amount)} ennå ({r.days} dager). <Link to="/transactions">Se ventende refusjoner</Link>
-        </>
-      ),
+      icon: 'undo',
+      title: `${r.payee} har ikke betalt tilbake ${kr(r.amount)}`,
+      text: `Dere har ventet i ${r.days} dager.`,
+      action: go('/transactions', 'Se refusjoner'),
     });
-  for (const st of summary?.stale ?? []) {
-    items.push({
-      tone: 'warn',
-      text:
-        st.kind === 'nosync' ? (
-          <>
-            Den automatiske synkroniseringen av {st.name} har ikke kjørt siden {relativeDay(st.lastSyncAt!.slice(0, 10)).toLowerCase()}.{' '}
-            <Link to="/accounts">Synkroniser nå</Link>
-          </>
-        ) : (
-          <>
-            {st.name} har ikke fått nye transaksjoner på {st.days} dager (vanligvis {st.usual === 1 ? 'hver dag' : `hver ${st.usual}. dag`}). Kanskje
-            koblingen har stoppet? <Link to="/accounts">Sjekk og synkroniser</Link>
-          </>
-        ),
-    });
-  }
-  if (budget.unreviewed > 0)
-    items.push({
-      tone: 'info',
-      text: (
-        <>
-          <strong>{budget.unreviewed}</strong> {budget.unreviewed === 1 ? 'ny transaksjon' : 'nye transaksjoner'} å gå gjennom. <Link to="/review">Gå gjennom nå</Link>. Det tar bare et minutt.
-        </>
-      ),
-    });
-  if (!items.length) return null;
+  for (const st of summary?.stale ?? [])
+    items.push(
+      st.kind === 'nosync'
+        ? {
+            key: `stale-${st.name}`,
+            tone: 'warn',
+            icon: 'sync',
+            title: `${st.name} er ikke synkronisert siden ${relativeDay(st.lastSyncAt!.slice(0, 10)).toLowerCase()}`,
+            text: 'Den automatiske synkroniseringen har stoppet opp.',
+            action: go('/accounts', 'Synkroniser'),
+          }
+        : {
+            key: `stale-${st.name}`,
+            tone: 'warn',
+            icon: 'sync',
+            title: `Ingenting nytt fra ${st.name} på ${st.days} dager`,
+            text: `Vanligvis kommer det noe ${st.usual === 1 ? 'hver dag' : `hver ${st.usual}. dag`}. Kanskje koblingen har stoppet?`,
+            action: go('/accounts', 'Sjekk'),
+          },
+    );
   return (
-    <div className="stack" style={{ marginBottom: 16, gap: 8 }}>
-      {items.map((i, idx) => (
-        <div key={idx} className={`callout ${i.tone} small`}>
-          <Icon name={i.tone === 'info' ? 'inbox' : 'alert'} size={18} />
-          <div>{i.text}</div>
-        </div>
+    <>
+      {items.map((i) => (
+        <Notice key={i.key} icon={i.icon} tone={i.tone} title={i.title} action={i.action}>
+          {i.text}
+        </Notice>
       ))}
-    </div>
+    </>
   );
 }
 
@@ -777,7 +881,6 @@ export function WrapUp({ month, startMonth, onChanged }: { month: string; startM
   const [picked, setPicked] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
   const toast = useToast();
-  const mobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const show = month === currentMonth() && !hidden && (!startMonth || prev >= startMonth);
 
@@ -856,7 +959,10 @@ export function WrapUp({ month, startMonth, onChanged }: { month: string; startM
       )}
       {data.leftovers.length > 0 && data.savings.length > 0 && (
         <div className="wrapup-sweep">
-          <div className="muted">Penger igjen i kategorier. Kryss av det du vil flytte til sparing:</div>
+          <div>
+            <strong>Flytt rester til sparing</strong>
+            <div className="small muted">Penger som er igjen i kategoriene fra forrige måned.</div>
+          </div>
           <div className="wrapup-chips">
             {data.leftovers.map((l) => (
               <label key={l.id} className={`chip ${picked.includes(l.id) ? 'on' : ''}`}>
@@ -886,55 +992,25 @@ export function WrapUp({ month, startMonth, onChanged }: { month: string; startM
     </>
   );
 
-  // On the phone the summary is one tappable row that opens as a sheet, so it doesn't push the budget down.
-  if (mobile) {
-    return (
-      <>
-        <button className="card wrapup-row" onClick={() => setOpen(true)}>
-          <span className="wrapup-row-icon" aria-hidden>
-            <Icon name="calendar" size={18} />
-          </span>
-          <span className="grow" style={{ minWidth: 0 }}>
-            <strong className="ellipsis" style={{ display: 'block' }}>
-              Slik gikk {monthLabel(prev).split(' ')[0].toLowerCase()}
-            </strong>
-            <span className={`small ${saved >= 0 ? 'pos' : 'neg'}`}>
-              {saved >= 0 ? `${kr(saved)} til overs` : `${kr(-saved)} mer brukt enn inn`}
-              {data.leftovers.length > 0 && data.savings.length > 0 ? ' · flytt rester til sparing' : ''}
-            </span>
-          </span>
-          <Icon name="right" size={18} />
-        </button>
-        {open && (
-          <Modal
-            title={`Slik gikk ${monthLabel(prev).toLowerCase()}`}
-            onClose={() => setOpen(false)}
-            footer={
-              <button className="btn ghost" onClick={() => (setOpen(false), dismiss())}>
-                Ikke vis igjen
-              </button>
-            }
-          >
-            <div className="wrapup sheet-body">{body}</div>
-          </Modal>
-        )}
-      </>
-    );
-  }
-
+  // One line in the list; the details open as a dialog, so last month never pushes this month's budget down.
   return (
-    <section className="card wrapup">
-      <div className="wrapup-head">
-        <div>
-          <div className="eyebrow">Månedsoppsummering</div>
-          <h3>Slik gikk {monthLabel(prev).toLowerCase()}</h3>
-        </div>
-        <button className="icon-btn" onClick={dismiss} aria-label="Lukk oppsummeringen">
-          <Icon name="close" />
-        </button>
-      </div>
-      {body}
-    </section>
+    <>
+      <Notice
+        icon="calendar"
+        tone={saved >= 0 ? 'good' : 'warn'}
+        title={`Slik gikk ${monthLabel(prev).split(' ')[0].toLowerCase()}`}
+        onOpen={() => setOpen(true)}
+        onDismiss={dismiss}
+      >
+        {saved >= 0 ? `${kr(saved)} til overs` : `${kr(-saved)} mer brukt enn inn`}
+        {data.leftovers.length > 0 && data.savings.length > 0 ? ' · flytt rester til sparing' : ''}
+      </Notice>
+      {open && (
+        <Modal title={`Slik gikk ${monthLabel(prev).toLowerCase()}`} onClose={() => setOpen(false)}>
+          <div className="wrapup">{body}</div>
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -1068,47 +1144,25 @@ export function Payday({ budget, month, onChanged }: { budget: BudgetMonth; mont
     }
   };
 
+  const nothing = billsNeed + goalsNeed === 0;
   return (
-    <section className="card payday">
-      <div className="payday-head">
-        <span className="payday-icon" aria-hidden>
-          💰
-        </span>
-        <div className="grow" style={{ minWidth: 0 }}>
-          <strong>Lønna er kommet: {kr(pay.amount)}</strong>
-          <div className="small muted ellipsis">
-            {pay.payee} · {relativeDay(pay.date).toLowerCase()}
-            {!pay.reviewed && pay.category_name ? ` · godkjennes som ${pay.category_name}` : ''}
-          </div>
-        </div>
-        <button className="icon-btn" onClick={dismiss} aria-label="Skjul">
-          <Icon name="close" size={18} />
-        </button>
-      </div>
-      <div className="payday-steps">
-        <div>
-          <span className="muted small">1. Faste regninger</span>
-          <strong>{kr(toBills)}</strong>
-        </div>
-        <div>
-          <span className="muted small">2. Mål</span>
-          <strong>{kr(toGoals)}</strong>
-        </div>
-        <div>
-          <span className="muted small">3. Igjen å fordele</span>
-          <strong className={left < 0 ? 'neg' : ''}>{kr(left)}</strong>
-        </div>
-      </div>
-      <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
-        {billsNeed + goalsNeed === 0 ? (
-          <span className="small muted">Alle regninger og mål er dekket. Resten kan du fordele som du vil.</span>
-        ) : (
-          <button className="btn primary" disabled={busy} onClick={go}>
+    <Notice
+      icon="cash"
+      tone="good"
+      title={`Lønna er kommet: ${kr(pay.amount)}`}
+      onDismiss={dismiss}
+      action={
+        nothing ? undefined : (
+          <button className="btn sm primary" disabled={busy} onClick={go}>
             {busy ? 'Fordeler…' : 'Fordel lønna'}
           </button>
-        )}
-      </div>
-    </section>
+        )
+      }
+    >
+      {nothing
+        ? 'Alle regninger og mål er dekket. Resten kan dere fordele som dere vil.'
+        : `${[toBills > 0 && `${kr(toBills)} til faste regninger`, toGoals > 0 && `${kr(toGoals)} til mål`].filter(Boolean).join(', ') || 'Ingenting å fordele'}. Igjen å fordele: ${kr(left)}.`}
+    </Notice>
   );
 }
 
@@ -1171,7 +1225,8 @@ interface TipData {
   action?: { label: string; type: 'target' | 'move'; categoryId: number; amount: number };
 }
 
-const TIP_ICON: Record<TipData['kind'], string> = { price: '🏷️', power: '⚡', pay: '🎁' };
+const TIP_ICON: Record<TipData['kind'], string> = { price: 'tag', power: 'bolt', pay: 'gift' };
+const TIP_TONE: Record<TipData['kind'], NoticeTone> = { price: 'warn', power: 'info', pay: 'good' };
 
 /** Smart tips (price increases, winter power, holiday pay): each can be acted on in one tap, or dismissed for good. */
 export function Tips({ month, onChanged }: { month: string; onChanged: () => void }) {
@@ -1217,26 +1272,25 @@ export function Tips({ month, onChanged }: { month: string; onChanged: () => voi
   };
 
   return (
-    <div className="tips">
+    <>
       {shown.map((t) => (
-        <div key={t.key} className={`card tip tip-${t.kind}`}>
-          <span className="tip-icon" aria-hidden>
-            {TIP_ICON[t.kind]}
-          </span>
-          <div className="grow" style={{ minWidth: 0 }}>
-            <strong>{t.title}</strong>
-            <div className="small muted">{t.text}</div>
-            {t.action && (
-              <button className="btn sm primary" style={{ marginTop: 8 }} onClick={() => act(t)}>
+        <Notice
+          key={t.key}
+          icon={TIP_ICON[t.kind]}
+          tone={TIP_TONE[t.kind]}
+          title={t.title}
+          onDismiss={() => dismiss(t.key)}
+          action={
+            t.action && (
+              <button className="btn sm" onClick={() => act(t)}>
                 {t.action.label}
               </button>
-            )}
-          </div>
-          <button className="icon-btn" onClick={() => dismiss(t.key)} aria-label="Skjul tipset">
-            <Icon name="close" size={16} />
-          </button>
-        </div>
+            )
+          }
+        >
+          {t.text}
+        </Notice>
       ))}
-    </div>
+    </>
   );
 }
