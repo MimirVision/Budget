@@ -44,6 +44,15 @@ const paths: Record<string, string> = {
   filter: 'M3 5h18M6 12h12M10 19h4',
   clip: 'M21 11.5l-8.6 8.6a5 5 0 01-7.1-7.1l8.6-8.6a3.3 3.3 0 014.7 4.7l-8.6 8.6a1.7 1.7 0 01-2.4-2.4l7.9-7.9',
   sparkle: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z',
+  bolt: 'M13 2L4 14h7l-1 8 9-12h-7z',
+  tag: 'M3 3h8l10 10-8 8L3 11zM7.5 7.5h.01',
+  gift: 'M4 11h16v10H4zM3 7h18v4H3zM12 7v14M12 7S11 2.5 8 3s0 4 4 4zM12 7s1-4.5 4-4 0 4-4 4z',
+  cash: 'M2 6h20v12H2zM12 15a3 3 0 100-6 3 3 0 000 6zM6 12h.01M18 12h.01',
+  trendDown: 'M3 7l6 6 4-4 8 8M15 17h6v-6',
+  link: 'M10 13a5 5 0 007.5.5l3-3a5 5 0 00-7-7l-1.7 1.7M14 11a5 5 0 00-7.5-.5l-3 3a5 5 0 007 7l1.7-1.7',
+  undo: 'M3 7v6h6M3.5 13A9 9 0 1121 12',
+  info: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 11v5M12 8h.01',
+  copy: 'M9 9h12v12H9zM5 15H3V3h12v2',
 };
 
 export function Icon({ name, size = 20, className = '' }: { name: keyof typeof paths | string; size?: number; className?: string }) {
@@ -111,7 +120,7 @@ export function MoneyInput({
     <input
       className={`${className} num`}
       inputMode="decimal"
-      value={focused ? text : value ? kr(value).replace(' kr', '') : ''}
+      value={focused ? text : value ? kr(value).replace(/\s*kr$/, '') : ''}
       placeholder={placeholder}
       autoFocus={autoFocus}
       aria-label={ariaLabel}
@@ -154,6 +163,7 @@ export function CategorySelect({
   placeholder = 'Velg kategori…',
   className = 'select',
   extra,
+  label,
 }: {
   categories: CategoryOption[];
   value: number | string | null;
@@ -162,6 +172,8 @@ export function CategorySelect({
   placeholder?: string;
   className?: string;
   extra?: ReactNode;
+  /** What a screen reader calls it, where there's no visible label. */
+  label?: string;
 }) {
   const visible = categories.filter((c) => !c.hidden || c.id === value);
   // Show income categories first for money coming in, last for money going out.
@@ -181,7 +193,7 @@ export function CategorySelect({
           .slice(0, 5)
       : [];
   return (
-    <select className={className} value={value ?? ''} onChange={(e) => {
+    <select className={className} aria-label={label} value={value ?? ''} onChange={(e) => {
         const v = e.target.value;
         // Non-numeric values come from `extra` options (e.g. "none"); pass them through untouched.
         onChange(v === '' ? null : Number.isNaN(Number(v)) ? (v as unknown as number) : Number(v));
@@ -211,6 +223,11 @@ export function CategorySelect({
 }
 
 // ---------- Modal ----------
+/** Open dialogs, oldest first: Escape and Tab belong to the one on top. */
+const openDialogs: symbol[] = [];
+const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
+const CLOSE_MS = 170;
+
 export function Modal({
   title,
   onClose,
@@ -224,17 +241,53 @@ export function Modal({
   footer?: ReactNode;
   wide?: boolean;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  const latest = useRef(onClose);
+  latest.current = onClose;
+  // Closing plays a short animation first; `closing` also stops a second tap from closing twice.
+  const [closing, setClosing] = useState(false);
+  const closingRef = useRef(false);
+  const close = useCallback(() => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return latest.current();
+    setClosing(true);
+    setTimeout(() => latest.current(), CLOSE_MS);
+  }, []);
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const me = Symbol('dialog');
+    openDialogs.push(me);
+    const before = document.activeElement as HTMLElement | null;
+    // A field with autoFocus keeps the focus; otherwise the dialog itself gets it, so Tab starts inside.
+    if (!box.current?.contains(document.activeElement)) box.current?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (openDialogs[openDialogs.length - 1] !== me) return;
+      if (e.key === 'Escape') return close();
+      if (e.key !== 'Tab' || !box.current) return;
+      const items = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+      if (!items.length) return;
+      const [first, last] = [items[0], items[items.length - 1]];
+      const at = document.activeElement;
+      if (e.shiftKey ? at === first || at === box.current : at === last) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
     window.addEventListener('keydown', onKey);
-    // Don't let the page behind scroll while a sheet is open.
-    const overflow = document.body.style.overflow;
+    // Don't let the page behind scroll while a sheet is open, and don't let it jump when its scrollbar goes away.
+    const { overflow, paddingRight } = document.body.style;
+    const bar = window.innerWidth - document.documentElement.clientWidth;
     document.body.style.overflow = 'hidden';
+    if (bar > 0) document.body.style.paddingRight = `${bar}px`;
     return () => {
+      openDialogs.splice(openDialogs.indexOf(me), 1);
       window.removeEventListener('keydown', onKey);
       document.body.style.overflow = overflow;
+      document.body.style.paddingRight = paddingRight;
+      if (before?.isConnected) before.focus({ preventScroll: true });
     };
-  }, [onClose]);
+  }, [close]);
 
   // On phones the dialog is a bottom sheet: drag it down by its top to close it.
   const [dy, setDy] = useState(0);
@@ -251,24 +304,27 @@ export function Modal({
     onPointerUp: () => {
       if (startY.current === null) return;
       startY.current = null;
-      if (dy > 90) onClose();
+      if (dy > 90) close();
       else setDy(0);
     },
   };
 
   return (
-    <div className="modal-back" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className={`modal-back ${closing ? 'closing' : ''}`} onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div
+        ref={box}
         className={`modal ${wide ? 'wide' : ''} ${startY.current !== null ? 'dragging' : ''}`}
         role="dialog"
         aria-modal="true"
-        style={dy ? { transform: `translateY(${dy}px)` } : undefined}
+        aria-label={typeof title === 'string' ? title : undefined}
+        tabIndex={-1}
+        style={dy && !closing ? { transform: `translateY(${dy}px)` } : undefined}
       >
         <div className="sheet-grab" {...grab} onPointerCancel={grab.onPointerUp}>
           <div className="modal-head">
             <h2>{title}</h2>
-            <button className="icon-btn" onClick={onClose} aria-label="Lukk">
-              <Icon name="close" />
+            <button className="icon-btn modal-close" onClick={close} aria-label="Lukk">
+              <Icon name="close" size={18} />
             </button>
           </div>
         </div>
@@ -293,7 +349,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const nextId = useRef(1);
   const push = useCallback((text: string, opts: { error?: boolean; action?: Toast['action'] } = {}) => {
     const id = nextId.current++;
-    setToasts((t) => [...t, { id, text, ...opts }]);
+    // At most three at a time; the oldest gives way.
+    setToasts((t) => [...t.slice(-2), { id, text, ...opts }]);
     // Longer when there is an "Angre" to reach for.
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), opts.error ? 7000 : opts.action ? 8000 : 4000);
   }, []);
@@ -303,10 +360,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div className="toasts" role="status" aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id} className={`toast ${t.error ? 'error' : ''}`}>
-            <span style={{ flex: 1 }}>{t.text}</span>
+            <span className="toast-icon" aria-hidden="true">
+              <Icon name={t.error ? 'alert' : 'check'} size={14} />
+            </span>
+            <span className="toast-text">{t.text}</span>
             {t.action && (
               <button
-                className="btn sm"
+                className="toast-action"
                 onClick={() => {
                   t.action!.run();
                   setToasts((all) => all.filter((x) => x.id !== t.id));
@@ -367,12 +427,45 @@ export function haptic(ms = 12) {
   }
 }
 
+/** Placeholder rows in the shape of a list, so the page doesn't jump when the real one arrives. */
 export function Skeleton({ rows = 4 }: { rows?: number }) {
   return (
-    <div className="stack" aria-busy="true" aria-label="Laster">
+    <div className="card skeleton-list" aria-busy="true" aria-label="Laster">
       {Array.from({ length: rows }, (_, i) => (
-        <div key={i} className="skeleton" style={{ width: `${90 - (i % 3) * 15}%` }} />
+        <div key={i} className="skeleton-row">
+          <span className="skeleton dot" />
+          <span className="skeleton-lines">
+            <span className="skeleton" style={{ width: `${46 - (i % 3) * 9}%` }} />
+            <span className="skeleton thin" style={{ width: `${30 - (i % 2) * 8}%` }} />
+          </span>
+          <span className="skeleton amount" />
+        </div>
       ))}
+    </div>
+  );
+}
+
+/** A page that's still fetching: its title is there from the start, so nothing jumps when the content arrives. */
+export function PageSkeleton({ title, rows = 6 }: { title: string; rows?: number }) {
+  return (
+    <>
+      <div className="page-head">
+        <h1>{title}</h1>
+      </div>
+      <Skeleton rows={rows} />
+    </>
+  );
+}
+
+/** Nothing to show: a quiet symbol, what's going on, and (optionally) what to do about it. */
+export function Empty({ icon, title, children, className = 'card' }: { icon: string; title?: ReactNode; children?: ReactNode; className?: string }) {
+  return (
+    <div className={`empty ${className}`}>
+      <span className="empty-icon" aria-hidden="true">
+        <Icon name={icon} size={24} />
+      </span>
+      {title && <strong className="empty-title">{title}</strong>}
+      {children && <div className="empty-text">{children}</div>}
     </div>
   );
 }

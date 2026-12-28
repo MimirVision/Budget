@@ -168,7 +168,7 @@ export function TransactionEditor({
           Penger inn
         </button>
       </div>
-      <div className="row" style={{ alignItems: 'flex-end' }}>
+      <div className="row">
         <label className="field" style={{ flex: 1, minWidth: 140 }}>
           Beløp
           <MoneyInput live value={amount} onCommit={setAmount} autoFocus={isNew} />
@@ -178,7 +178,7 @@ export function TransactionEditor({
           <input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </label>
       </div>
-      <div className="row" style={{ alignItems: 'flex-end' }}>
+      <div className="row">
         <label className="field" style={{ flex: 1, minWidth: 160 }}>
           Mottaker
           <input className="input" value={payee} onChange={(e) => setPayee(e.target.value)} placeholder="f.eks. Rema 1000" />
@@ -367,7 +367,7 @@ function Attachments({ txnId }: { txnId: number }) {
 
   return (
     <div className="field">
-      Vedlegg
+      <span className="field-label">Vedlegg</span>
       <div className="attachments">
         {items?.map((a) => (
           <div key={a.id} className="attachment">

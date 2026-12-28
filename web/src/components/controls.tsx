@@ -34,8 +34,11 @@ export function ThemeSegment() {
   );
 }
 
-/** Fetch the newest transactions from all banks right now, instead of waiting for the 4-hour sync. */
-export function SyncNow({ compact }: { compact?: boolean }) {
+/**
+ * Fetch the newest transactions from all banks right now, instead of waiting for the 4-hour sync. `line` is the
+ * quiet status line in the PC's sidebar: when the banks last answered, and one click to ask again.
+ */
+export function SyncNow({ compact, line }: { compact?: boolean; line?: boolean }) {
   const { summary, changed } = useStore();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -58,6 +61,16 @@ export function SyncNow({ compact }: { compact?: boolean }) {
     return (
       <button className={`icon-btn ${busy ? 'spinning' : ''}`} onClick={run} disabled={busy} aria-label="Synkroniser bankene nå" title="Synkroniser nå">
         <Icon name="sync" />
+      </button>
+    );
+  }
+  if (line) {
+    return (
+      <button className="side-sync" onClick={run} disabled={busy} title="Synkroniser bankene nå">
+        <span className={busy ? 'spinning' : ''} style={{ display: 'inline-flex' }}>
+          <Icon name="sync" size={14} />
+        </span>
+        {busy ? 'Synkroniserer…' : `Synkronisert ${timeAgo(last)}`}
       </button>
     );
   }

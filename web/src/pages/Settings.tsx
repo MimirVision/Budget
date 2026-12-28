@@ -242,7 +242,7 @@ function Categories() {
               <span className="spacer" />
               <select
                 className="select"
-                style={{ width: 'auto', minHeight: 30, padding: '2px 6px', fontSize: 13 }}
+                style={{ width: 'auto', minHeight: 30, padding: '2px 28px 2px 8px', fontSize: 13 }}
                 value={g.id}
                 aria-label="Flytt til gruppe"
                 onChange={(e) => patchCat(c.id, { group_id: Number(e.target.value) })}
@@ -702,7 +702,7 @@ function Appearance() {
         <div className="pref-row">
           <div className="grow">
             <strong>Vis øre</strong>
-            <div className="small muted">Slå av for hele kroner: 1 235 kr i stedet for 1 234,56 kr.</div>
+            <div className="small muted">Slå av for hele kroner: {kr(123500)} i stedet for 1 234,56 kr.</div>
           </div>
           <Toggle label="Vis øre" on={prefs.showOre} onChange={(v) => set({ showOre: v })} />
         </div>
@@ -723,7 +723,9 @@ function Appearance() {
       </div>
       <div className="card card-pad">
         <h3 style={{ marginBottom: 0 }}>Detaljer</h3>
-        <div className="small muted">Slå av og på det du liker. Fargene endres ikke.</div>
+        <div className="small muted" style={{ marginBottom: 6 }}>
+          Slå av og på det du liker. Fargene endres ikke.
+        </div>
         {(
           [
             ['budgetRings', 'Ringer i budsjettet', 'To ringer øverst: hvor mye av det fordelte som er brukt, og hvor langt i måneden dere er.'],

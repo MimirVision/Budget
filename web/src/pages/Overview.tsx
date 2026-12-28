@@ -8,9 +8,9 @@ import { api } from '../api';
 import { dayLabel, kr, monthLabel, shortMonth } from '../format';
 import { useStore } from '../store';
 import { useIsMobile, useStoredState } from '../hooks';
-import { AnimatedMoney, Icon, Money, Skeleton } from '../components/ui';
+import { AnimatedMoney, Empty, Icon, Money, Skeleton } from '../components/ui';
 import { Arranged, normalize, type Layout } from './overviewLayout';
-import { Tile, groupTint } from '../components/apple';
+import { Tile, groupTint, nameTint } from '../components/apple';
 import { CashflowCard, DonutCard, RecurringCard, VsUsualCard } from './overviewExtra';
 import { CashflowChart, ChartCard, NetWorthChart, PaceChart, SimpleTable, type WorthRow } from '../components/charts';
 import { addMonths, currentMonth, daysInMonth, todayISO } from '../../../shared/months';
@@ -188,7 +188,7 @@ export default function OverviewPage() {
         <span className="ov-label">Brukt</span>
         <AnimatedMoney value={data.spending} className="ov-value" />
         {running && prevSameDay !== null ? (
-          <Delta now={data.spending} prev={prevSameDay} prevLabel={`samme dag ${prevLabel}`} goodWhenUp={false} />
+          <Delta now={data.spending} prev={prevSameDay} prevLabel={`samme dag i ${shortMonth(addMonths(month, -1))}`} goodWhenUp={false} />
         ) : (
           <Delta now={data.spending} prev={data.prevSpending} prevLabel={prevLabel} goodWhenUp={false} />
         )}
@@ -222,7 +222,7 @@ export default function OverviewPage() {
           <AnimatedMoney value={data.forecast.projected} className="ov-value" />
           <span className="delta faint">
             {data.prevSpending > 0
-              ? `${data.forecast.projected > data.prevSpending ? 'Mer' : 'Mindre'} enn forrige måned (${kr(data.prevSpending)})`
+              ? `${data.forecast.projected > data.prevSpending ? 'Mer' : 'Mindre'} enn forrige måned (${kr(data.prevSpending, { whole: true })})`
               : 'Brukt ved månedsslutt, med dagens tempo'}
           </span>
         </div>
@@ -286,11 +286,13 @@ export default function OverviewPage() {
   const days = span === 1 ? <Calendar data={data} month={month} /> : <Weekdays data={data} />;
   const accounts = <Accounts data={data} />;
   const insightCards = insights.length > 0 && (
-    <div className="insights">
+    <div className="card insights">
       {insights.map((i, n) => (
-        <div key={n} className={`card insight ${i.tone}`}>
-          <span className="insight-icon">{i.icon}</span>
-          <div className="small">{i.text}</div>
+        <div key={n} className={`notice insight tone-${i.tone}`}>
+          <span className="notice-icon" aria-hidden="true">
+            <Icon name={i.icon} size={17} />
+          </span>
+          <div className="notice-text">{i.text}</div>
         </div>
       ))}
     </div>
@@ -309,8 +311,7 @@ export default function OverviewPage() {
     <>
       {head}
       {empty ? (
-        <div className="card empty ov-empty">
-          <div className="emoji">📊</div>
+        <Empty icon="chart" className="card ov-empty">
           <div>
             {month === currentMonth() && span === 1
               ? `${monthLabel(month).split(' ')[0]} har så vidt begynt, så det er ingenting å vise ennå.`
@@ -331,7 +332,7 @@ export default function OverviewPage() {
               </button>
             )}
           </div>
-        </div>
+        </Empty>
       ) : (
         <div className="stack" style={{ gap: mobile ? 14 : 16 }}>
           {pending}
@@ -378,10 +379,10 @@ function buildInsights(d: OverviewData, prevLabel: string, partial = false) {
   // Early in a running month, "Dagligvarer er ned 100 %" only means the month has just started.
   if (partial) {
     if (d.stats.days >= 7 && d.stats.noSpendDays >= 3)
-      out.push({ icon: '🗓️', tone: 'good', text: <><strong>{d.stats.noSpendDays} dager</strong> uten hverdagsforbruk så langt. Hver slik dag er penger spart.</> });
+      out.push({ icon: 'calendar', tone: 'good', text: <><strong>{d.stats.noSpendDays} dager</strong> uten hverdagsforbruk så langt. Hver slik dag er penger spart.</> });
     const uncategorizedNow = d.groups.find((g) => g.id === null);
     if (uncategorizedNow && uncategorizedNow.spent > 0)
-      out.push({ icon: '🏷️', tone: 'warn', text: <>{kr(uncategorizedNow.spent)} er uten kategori. Gå gjennom dem for et riktigere bilde.</> });
+      out.push({ icon: 'tag', tone: 'warn', text: <>{kr(uncategorizedNow.spent)} er uten kategori. Gå gjennom dem for et riktigere bilde.</> });
     return out;
   }
   const cats = d.groups.flatMap((g) => g.categories).filter((c) => c.id !== null);
@@ -391,24 +392,24 @@ function buildInsights(d: OverviewData, prevLabel: string, partial = false) {
   const up = changes.filter((c) => c.pct >= 20).sort((a, b) => b.diff - a.diff)[0];
   const down = changes.filter((c) => c.pct <= -20).sort((a, b) => a.diff - b.diff)[0];
   if (up)
-    out.push({ icon: '📈', tone: 'warn', text: <><strong>{up.name}</strong> har økt med {kr(up.diff)} ({up.pct} %) mot {prevLabel}.</> });
+    out.push({ icon: 'trend', tone: 'warn', text: <><strong>{up.name}</strong> har økt med {kr(up.diff)} ({up.pct} %) mot {prevLabel}.</> });
   if (down)
-    out.push({ icon: '🎉', tone: 'good', text: <><strong>{down.name}</strong> er ned {kr(-down.diff)} ({Math.abs(down.pct)} %) mot {prevLabel}. Godt jobbet!</> });
+    out.push({ icon: 'trendDown', tone: 'good', text: <><strong>{down.name}</strong> er ned {kr(-down.diff)} ({Math.abs(down.pct)} %) mot {prevLabel}.</> });
   const everyday = d.spending - d.fixedSpending;
   const prevEveryday = d.prevSpending - d.prevFixedSpending;
   if (prevEveryday > 0 && Math.abs(everyday - prevEveryday) >= 100_000) {
     const more = everyday > prevEveryday;
     out.push({
-      icon: more ? '🛒' : '🌱',
+      icon: more ? 'cart' : 'leaf',
       tone: more ? 'warn' : 'good',
       text: <>Hverdagsforbruket er {kr(Math.abs(everyday - prevEveryday))} {more ? 'høyere' : 'lavere'} enn {prevLabel}.</>,
     });
   }
   if (d.stats.days >= 7 && d.stats.noSpendDays >= 3)
-    out.push({ icon: '🗓️', tone: 'good', text: <><strong>{d.stats.noSpendDays} dager</strong> uten hverdagsforbruk. Hver slik dag er penger spart.</> });
+    out.push({ icon: 'calendar', tone: 'good', text: <><strong>{d.stats.noSpendDays} dager</strong> uten hverdagsforbruk. Hver slik dag er penger spart.</> });
   const uncategorized = d.groups.find((g) => g.id === null);
   if (uncategorized && uncategorized.spent > 0)
-    out.push({ icon: '🏷️', tone: 'warn', text: <>{kr(uncategorized.spent)} er uten kategori. Gå gjennom dem for et riktigere bilde.</> });
+    out.push({ icon: 'tag', tone: 'warn', text: <>{kr(uncategorized.spent)} er uten kategori. Gå gjennom dem for et riktigere bilde.</> });
   return out.slice(0, 3);
 }
 
@@ -433,15 +434,16 @@ function Categories({ data, month, span, prevLabel }: { data: OverviewData; mont
   const total = Math.max(1, data.spending);
   const toggle = (list: string[], key: string) => (list.includes(key) ? list.filter((k) => k !== key) : [...list, key]);
   const prevName = prevLabel.replace(/^samme dag /, '');
+  const prevMonth = shortMonth(addMonths(month, -1));
 
   const diff = (now: number, prev: number) => {
-    if (!prev) return <span className="wm-prev">Ingenting {prevName}</span>;
+    if (!prev) return <span className="wm-prev">{now > 0 ? 'Nytt' : ''}</span>;
     const d = now - prev;
-    if (running) return <span className="wm-prev">{prevName[0].toUpperCase() + prevName.slice(1)}: {kr(prev)}</span>;
+    if (running) return <span className="wm-prev" title={`${kr(prev)} hele ${prevName}`}>{prevMonth}: {kr(prev, { whole: true })}</span>;
     if (Math.abs(d) < 100) return <span className="wm-prev">Som {prevName}</span>;
     return (
       <span className={`wm-diff ${d > 0 ? 'up' : 'down'}`}>
-        {d > 0 ? '▲' : '▼'} {kr(Math.abs(d))}
+        {d > 0 ? '▲' : '▼'} {kr(Math.abs(d), { whole: true })}
       </span>
     );
   };
@@ -548,9 +550,9 @@ function Payees({ data }: { data: OverviewData }) {
       <h3 style={{ marginBottom: 0 }}>Hvor dere handlet mest</h3>
       <div className="small muted" style={{ marginBottom: 10 }}>Butikker og steder, uten faste regninger</div>
       <div className="payees">
-        {data.payees.map((p, i) => (
+        {data.payees.map((p) => (
           <button key={p.payee} className="payee-row" onClick={() => navigate(`/transactions?q=${encodeURIComponent(p.payee)}`)}>
-            <span className="rank">{i + 1}</span>
+            <Tile color={nameTint(p.payee)} letter={p.payee} size={30} />
             <span className="grow">
               <span className="row" style={{ gap: 6, flexWrap: 'nowrap', minWidth: 0 }}>
                 <span className="ellipsis" style={{ fontWeight: 550 }}>{p.payee}</span>
@@ -609,7 +611,7 @@ function Story({ data, month, span, prevLabel }: { data: OverviewData; month: st
       .{' '}
       {pct !== null && (
         <>
-          Det er {pct === 0 ? 'det samme som' : `${Math.abs(pct)} % ${pct > 0 ? 'mer' : 'mindre'} enn`} {running ? `samme dag ${prevLabel}` : prevLabel}.{' '}
+          Det er {pct === 0 ? 'det samme som' : `${Math.abs(pct)}\u00a0% ${pct > 0 ? 'mer' : 'mindre'} enn`} {running ? `samme dag ${prevLabel}` : prevLabel}.{' '}
         </>
       )}
       {top && top.spent > 0 && (

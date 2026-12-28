@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { api, ownAccountIn, undoPayeeCategory, type Account, type PayeeApplied, type Transaction } from '../api';
 import { dayLabel, kr } from '../format';
 import { useStore } from '../store';
-import { CategorySelect, Icon, Money, Skeleton, haptic, useToast } from '../components/ui';
+import { CategorySelect, Empty, Icon, Money, PageSkeleton, haptic, useToast } from '../components/ui';
 import { useIsMobile } from '../hooks';
 import { SyncNow } from '../components/controls';
 import { TransactionEditor } from '../components/TransactionEditor';
@@ -174,7 +174,7 @@ export default function ReviewPage() {
     if (items && focus > items.length - 1) setFocus(Math.max(0, items.length - 1));
   }, [items, focus]);
 
-  if (!items || !summary) return <Skeleton rows={6} />;
+  if (!items || !summary) return <PageSkeleton title="Gjennomgå" />;
   const done = startCount ? startCount - items.length : 0;
   const withSuggestion = items.filter((t) => t.suggested_category_id || (t.suggested_transfer_id && t.suggested_transfer_account_name)).length;
 
@@ -184,7 +184,7 @@ export default function ReviewPage() {
         <div>
           <h1>Gjennomgå</h1>
           <div className="sub">
-            {items.length ? `${items.length} ${items.length === 1 ? 'ny transaksjon' : 'nye transaksjoner'} fra bankene og importer` : 'Alt er gjennomgått'}
+            {items.length ? `${items.length} ${items.length === 1 ? 'ny transaksjon' : 'nye transaksjoner'} fra bankene og importer` : 'Ingenting venter på deg'}
           </div>
         </div>
         <div className="row" style={{ flexWrap: 'nowrap' }}>
@@ -250,10 +250,8 @@ export default function ReviewPage() {
       ))}
 
       {items.length === 0 ? (
-        <div className="card empty">
-          <div className="emoji celebrate">🎉</div>
-          <h2 style={{ color: 'var(--text)' }}>Alt er gjennomgått</h2>
-          <p>Nye transaksjoner dukker opp her når bankene synkroniseres eller du importerer en fil.</p>
+        <Empty icon="check" title="Alt er gjennomgått" className="card celebrate">
+          Nye transaksjoner dukker opp her når bankene synkroniseres eller du importerer en fil.
           {summary.autoApprove !== false && (
             <p className="small">
               <Link to="/transactions?auto=1">Se det appen ga kategori selv →</Link>
@@ -267,7 +265,7 @@ export default function ReviewPage() {
               Synkroniser eller importer
             </Link>
           </div>
-        </div>
+        </Empty>
       ) : (
         <div className="stack rise" style={{ gap: 10 }}>
           {items.map((t, i) => (
@@ -397,7 +395,9 @@ function ReviewCard({
             {dayLabel(t.date)} · {t.account_name}
           </span>
           {t.suggested_category_name && !changed && (
-            <span className="chip brand">✨ {t.suggestion_source === 'merchant' && t.amount > 0 ? 'ser ut som lønn' : SOURCE_LABEL[t.suggestion_source ?? ''] ?? 'forslag'}</span>
+            <span className="chip brand">
+              <Icon name="sparkle" size={12} /> {t.suggestion_source === 'merchant' && t.amount > 0 ? 'ser ut som lønn' : SOURCE_LABEL[t.suggestion_source ?? ''] ?? 'forslag'}
+            </span>
           )}
         </div>
         {t.raw_description && t.raw_description !== t.payee && (

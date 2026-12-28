@@ -59,7 +59,7 @@ export const DEFAULT_LAYOUT: Layout = {
     { id: 'days', zone: 'left' },
     { id: 'payees', zone: 'right' },
     { id: 'recurring', zone: 'right' },
-    { id: 'accounts', zone: 'right' },
+    { id: 'accounts', zone: 'left' },
     { id: 'largest', zone: 'right' },
     { id: 'worth', zone: 'wide' },
   ],

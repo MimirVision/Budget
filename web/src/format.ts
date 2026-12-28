@@ -7,13 +7,13 @@ export function setShowOre(show: boolean) {
   showOre = show;
 }
 
-/** 123456 øre → "1 234,56 kr"; whole kroner drop ",00", and 10 øre shows as ",10" (not ",1"). */
-export function kr(ore: number, opts: { sign?: boolean } = {}): string {
-  const value = ore / 100;
-  const nok = showOre && Math.round(ore) % 100 !== 0 ? twoDecimals : wholeKroner;
+/** 123456 øre → "1 234,56 kr"; whole kroner drop ",00", and 10 øre shows as ",10" (not ",1"). `whole` rounds to kroner. */
+export function kr(ore: number, opts: { sign?: boolean; whole?: boolean } = {}): string {
+  const value = opts.whole ? Math.round(ore / 100) : ore / 100;
+  const nok = !opts.whole && showOre && Math.round(ore) % 100 !== 0 ? twoDecimals : wholeKroner;
   const text = nok.format(Math.abs(value));
   const sign = value < 0 ? '−' : opts.sign && value > 0 ? '+' : '';
-  return `${sign}${text} kr`;
+  return `${sign}${text}\u00a0kr`; // never a line break between the number and kr
 }
 
 /** Accepts "1 234,50", "1234.5", "-200", and simple maths like "1500+250" or "3*120". Returns øre. */

@@ -3,7 +3,8 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, syncMessage, type Account, type IngestResult } from '../api';
 import { dayLabel, kr, timeAgo } from '../format';
 import { useStore } from '../store';
-import { Icon, Modal, Money, MoneyInput, useToast } from '../components/ui';
+import { Empty, Icon, Modal, Money, MoneyInput, useToast } from '../components/ui';
+import { Tile } from '../components/apple';
 import { useIsMobile } from '../hooks';
 
 interface Connection {
@@ -20,6 +21,13 @@ interface Connection {
   accounts: Array<{ remote_id: string; remote_name: string; account_id: number | null; account_name: string | null }>;
 }
 
+const KIND_LOOK: Record<string, { icon: string; color: string }> = {
+  checking: { icon: 'bank', color: 'var(--t-blue)' },
+  savings: { icon: 'leaf', color: 'var(--t-green)' },
+  credit: { icon: 'card', color: 'var(--t-indigo)' },
+  cash: { icon: 'cash', color: 'var(--t-teal)' },
+  loan: { icon: 'home', color: 'var(--t-orange)' },
+};
 const KIND_LABEL: Record<string, string> = {
   checking: 'Brukskonto',
   savings: 'Sparekonto',
@@ -101,17 +109,15 @@ export default function AccountsPage() {
   if (!summary) return null;
   const open = summary.accounts.filter((a) => !a.closed);
   const closed = summary.accounts.filter((a) => a.closed);
-  const budgetTotal = open.filter((a) => a.on_budget).reduce((s, a) => s + a.balance, 0);
-  const netWorth = open.reduce((s, a) => s + a.balance, 0);
+  const sum = (test: (a: Account) => boolean) => open.filter(test).reduce((s, a) => s + a.balance, 0);
+  const money = sum((a) => a.balance > 0);
+  const debt = sum((a) => a.balance < 0);
 
   return (
     <>
       <div className="page-head">
         <div>
           <h1>Kontoer</h1>
-          <div className="sub">
-            I budsjettet <Money value={budgetTotal} /> · Formue <Money value={netWorth} />
-          </div>
         </div>
         <div className="row">
           {connections.some((c) => c.status === 'active') && (
@@ -124,6 +130,23 @@ export default function AccountsPage() {
           </button>
         </div>
       </div>
+
+      {open.length > 0 && (
+        <section className="card stats acc-sum">
+          <div className="stat-mini">
+            <span>Penger</span>
+            <strong className="num">{kr(money, { whole: true })}</strong>
+          </div>
+          <div className="stat-mini">
+            <span>Gjeld</span>
+            <strong className="num">{kr(debt, { whole: true })}</strong>
+          </div>
+          <div className="stat-mini">
+            <span>Formue</span>
+            <strong className="num">{kr(money + debt, { whole: true })}</strong>
+          </div>
+        </section>
+      )}
 
       {bankError && (
         <div className="callout bad small" style={{ marginBottom: 14 }}>
@@ -167,21 +190,21 @@ export default function AccountsPage() {
         ))}
 
       {open.length === 0 && (
-        <div className="card empty" style={{ marginBottom: 16 }}>
-          <div className="emoji">🏦</div>
-          <h2 style={{ color: 'var(--text)' }}>Legg til din første konto</h2>
-          <p>Koble til med BankID, importer en CSV-fil fra nettbanken, eller skriv inn saldoen. Hver konto kan bruke sin egen metode.</p>
-          <button className="btn primary" onClick={() => setAdding(true)}>
-            Legg til konto
-          </button>
-        </div>
+        <Empty icon="bank" title="Legg til din første konto">
+          Koble til med BankID, importer en CSV-fil fra nettbanken, eller skriv inn saldoen. Hver konto kan bruke sin egen metode.
+          <div>
+            <button className="btn primary" onClick={() => setAdding(true)}>
+              Legg til konto
+            </button>
+          </div>
+        </Empty>
       )}
 
       {open
         .filter((a) => a.kind === 'credit' && !a.on_budget)
         .map((a) => (
           <div key={`card-${a.id}`} className="callout info" style={{ marginBottom: 12 }}>
-            <Icon name="wallet" size={20} />
+            <Icon name="card" size={20} />
             <div style={{ flex: 1 }}>
               <strong>{a.name} er ikke med i budsjettet.</strong> Flytt det inn, så får det en Kortregning-kategori: alt dere handler med
               kortet settes av automatisk, så regningen alltid er dekket når den kommer.
@@ -207,8 +230,10 @@ export default function AccountsPage() {
         .filter((g) => g.items.length)
         .map((g) => (
           <section key={g.title} style={{ marginBottom: 20 }}>
-            <h2 style={{ fontSize: 16, margin: '0 0 2px' }}>{g.title}</h2>
-            {g.sub && <div className="small muted" style={{ marginBottom: 8 }}>{g.sub}</div>}
+            <div className="section-head">
+              <h2>{g.title}</h2>
+              {g.sub && <div className="small muted">{g.sub}</div>}
+            </div>
             <div className="card list">
               {g.items.map((a) => {
                 const conn = connections.find((c) => c.id === a.connection_id);
@@ -220,6 +245,7 @@ export default function AccountsPage() {
                     onClick={mobile ? (e) => !(e.target as HTMLElement).closest('a, button') && setMenu(a) : undefined}
                     role={mobile ? 'button' : undefined}
                   >
+                    <Tile {...(KIND_LOOK[a.kind] ?? { icon: 'wallet', color: 'var(--t-gray)' })} soft size={38} />
                     <div className="grow" style={{ minWidth: mobile ? 0 : 180 }}>
                       {mobile ? (
                         <div style={{ fontWeight: 600 }}>{a.name}</div>
@@ -229,21 +255,20 @@ export default function AccountsPage() {
                         </Link>
                       )}
                       <div className="small muted">
-                        {KIND_LABEL[a.kind] ?? a.kind}
-                        {a.institution ? ` · ${a.institution}` : ''}
-                        {' · '}
+                        {/* On the phone the symbol already says what kind of account it is, and the name usually says which bank. */}
+                        {!mobile && `${KIND_LABEL[a.kind] ?? a.kind}${a.institution ? ` · ${a.institution}` : ''} · `}
                         {conn ? (
                           <span style={{ color: conn.status === 'active' ? undefined : 'var(--bad)' }}>
                             {conn.status === 'active' ? `Synkronisert ${timeAgo(conn.last_sync_at)}` : conn.status === 'expired' ? 'Koblingen har utløpt' : 'Problem med synkronisering'}
                           </span>
                         ) : a.last_date ? (
-                          `Oppdatert til ${dayLabel(a.last_date)}`
+                          `Oppdatert ${mobile ? '' : 'til '}${dayLabel(a.last_date)}`
                         ) : (
                           'Ingen transaksjoner ennå'
                         )}
                         {a.unreviewed > 0 && (
                           <>
-                            {' · '}
+                            {mobile ? <br /> : ' · '}
                             <Link to="/review">{a.unreviewed} å gå gjennom</Link>
                           </>
                         )}
@@ -296,12 +321,15 @@ export default function AccountsPage() {
 
       {connections.length > 0 && (
         <section>
-          <h2 style={{ fontSize: 16, margin: '0 0 8px' }}>Bankkoblinger</h2>
+          <div className="section-head">
+            <h2>Bankkoblinger</h2>
+          </div>
           <div className="card list">
             {connections.map((c) => {
               const daysLeft = c.expires_at ? Math.round((Date.parse(c.expires_at) - Date.now()) / 86_400_000) : null;
               return (
                 <div key={c.id} className="list-item" style={{ flexWrap: 'wrap' }}>
+                  <Tile color={c.status === 'active' ? 'var(--good)' : 'var(--bad)'} icon="link" soft size={38} />
                   <div className="grow" style={{ minWidth: 200 }}>
                     <div style={{ fontWeight: 600 }}>
                       {c.name} <span className="chip">{c.providerLabel}</span>
@@ -404,7 +432,7 @@ export default function AccountsPage() {
               </button>
               {menu.kind === 'credit' && (
                 <button className="sheet-action" onClick={() => (close(), navigate('/cards'))}>
-                  <Icon name="wallet" size={18} /> Kredittkort-oversikt
+                  <Icon name="card" size={18} /> Kredittkort-oversikt
                 </button>
               )}
               <button className="sheet-action" onClick={() => (close(), setEditing(menu))}>

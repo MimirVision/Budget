@@ -6,7 +6,7 @@ import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { dayLabel, kr } from '../format';
 import { useStore } from '../store';
-import { Icon, Money, Skeleton, haptic, useToast } from '../components/ui';
+import { Empty, Icon, Money, PageSkeleton, haptic, useToast } from '../components/ui';
 
 interface Row {
   id: number;
@@ -64,7 +64,7 @@ export default function DuplicatesPage() {
     load();
   }, []);
 
-  if (!data) return <Skeleton rows={6} />;
+  if (!data) return <PageSkeleton title="Duplikater" />;
   const sure = data.groups.filter((g) => g.confidence === 'sure');
 
   const merge = async (g: Group) => {
@@ -145,10 +145,9 @@ export default function DuplicatesPage() {
       ))}
 
       {data.groups.length === 0 ? (
-        <div className="card empty">
-          <div className="emoji">✨</div>
-          Ingen duplikater funnet.
-        </div>
+        <Empty icon="check" title="Ingen duplikater">
+          Hver transaksjon ligger her bare én gang.
+        </Empty>
       ) : (
         <div className="stack" style={{ gap: 12 }}>
           {data.groups.map((g) => {
